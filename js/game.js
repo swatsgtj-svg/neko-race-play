@@ -1,0 +1,454 @@
+// =====================================================================
+// game.js — 育成とレースのルール（画面や3Dには触らない純粋なロジック）
+// Node.js からも読み込めるので、バランスの自動テストに使えます。
+// =====================================================================
+(function () {
+  const root = typeof window !== 'undefined' ? window : globalThis;
+  const NR = (root.NR = root.NR || {});
+  const B = () => NR.BAL;
+
+  const STATS = ['hpMax', 'speed', 'power', 'cute', 'clean'];
+  const STAT_LABEL = { hpMax: '体力MAX', speed: '速さ', power: '強さ', cute: '可愛さ', clean: '清潔感', hp: '体力', money: 'お金', bond: 'なつき度' };
+  const DOW = ['月', '火', '水', '木', '金', '土', '日'];
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  function newGame(name, pattern) {
+    const b = B();
+    const s = {
+      version: 2,
+      name: (name || 'ねこ').slice(0, 10),
+      pattern,
+      day: 1,
+      slot: 0,
+      ...JSON.parse(JSON.stringify(b.START)),
+      streak: { act: null, n: 0 },
+      gear: {}, // 持っている道具・服（id: true）
+      wear: { head: null, neck: null, body: null }, // 身につけている服
+      bag: { protein: 0, drink: 0, karikari: 0 },
+      buff: { protein: false, karikari: false },
+      sickUntil: null,
+      phase: 'train',
+      sickCount: 0,
+      history: [],
+    };
+    const bonus = b.PATTERN_BONUS[pattern] || {};
+    for (const k in bonus) s[k] += bonus[k];
+    s.hp = s.hpMax;
+    return s;
+  }
+
+  // 身につけている服の可愛さを足した値（レースやバイト代にはこちらを使う）
+  function wearCute(s) {
+    let c = 0;
+    for (const k in s.wear || {}) { const it = s.wear[k] && B().ITEMS[s.wear[k]]; if (it) c += it.cute; }
+    return c;
+  }
+  const cuteOf = (s) => clamp(s.cute + wearCute(s), 0, B().STAT_MAX);
+  // レースに出す能力（服の可愛さこみ）
+  const raceStats = (s) => ({ hpMax: s.hpMax, speed: s.speed, power: s.power, cute: cuteOf(s), bond: s.bond });
+
+  const slotOf = (s) => B().SLOTS[s.slot];
+  const absHour = (day, slotIdx) => (day - 1) * 24 + B().SLOTS[slotIdx].start;
+  const dayLabel = (s) => `${s.day}日目（${DOW[(s.day - 1) % 7]}）`;
+
+  // その時間帯にできる行動か
+  function canDo(s, act) {
+    const slot = slotOf(s);
+    if (s.phase !== 'train') return { ok: false, why: '' };
+    if (slot.sleepOnly && act !== 'sleep') return { ok: false, why: 'もう寝る時間' };
+    if (slot.night && act !== 'sleep' && s.hp < B().NIGHT_MIN_HP)
+      return { ok: false, why: `体力${B().NIGHT_MIN_HP}以上で夜ふかしOK` };
+    return { ok: true, why: '' };
+  }
+
+  // 行動の結果（まだ反映しない）
+  function preview(s, act) {
+    const b = B();
+    const a = b.ACTIONS[act];
+    const g = s.gear;
+    const out = { hp: 0, gain: {}, money: 0, bond: 0 };
+    const add = (k, v) => (out.gain[k] = (out.gain[k] || 0) + v);
+    if (act === 'sleep') {
+      const slot = slotOf(s);
+      const rate = slot.night ? a.hpRateNight : slot.sleepOnly ? a.hpRateLate : a.hpRate;
+      out.hp = Math.round(s.hpMax * rate);
+    } else if (act === 'eat') {
+      out.hp = Math.max(a.hpMin, Math.round(s.hpMax * a.hpRate));
+      out.bond = a.bond;
+      if (s.buff.karikari) {
+        add('hpMax', 1);
+        out.hp = s.hpMax + 1; // 全回復
+      }
+    } else {
+      out.hp = a.hp;
+      for (const k in a.gain || {}) add(k, a.gain[k]);
+      // 道具の効果
+      for (const id in g) {
+        const it = b.ITEMS[id];
+        if (!g[id] || !it || !it.fx || !it.fx[act]) continue;
+        for (const k in it.fx[act]) add(k, it.fx[act][k]);
+        if (act === 'walk' && it.walkHp) out.hp += it.walkHp;
+      }
+      if (act === 'job') out.money = a.moneyBase + Math.floor(cuteOf(s)) * a.moneyPerCute;
+      if (s.buff.protein && ['walk', 'climb', 'fight'].includes(act)) {
+        for (const k of ['hpMax', 'speed', 'power']) if (out.gain[k] > 0) out.gain[k] *= 2;
+      }
+      // 連続ボーナス
+      const n = streakNext(s, act);
+      const st = b.STREAK;
+      const bonus = n >= 3 ? st.bonus3 : n === 2 ? st.bonus2 : 0;
+      if (bonus) {
+        for (const k in out.gain) if (out.gain[k] > 0) out.gain[k] += bonus;
+        if (act === 'job') out.money += bonus * 10;
+        out.streak = n;
+        out.streakBonus = bonus;
+      }
+    }
+    return out;
+  }
+
+  function growthMult(cur) {
+    const b = B();
+    return Math.max(b.growthMin, 1 - cur / b.growthDiv);
+  }
+
+  function streakNext(s, act) {
+    if (!B().STREAK.acts.includes(act)) return 0;
+    return s.streak && s.streak.act === act ? s.streak.n + 1 : 1;
+  }
+
+  function boredChance(s, act) {
+    const st = B().STREAK;
+    const n = streakNext(s, act);
+    if (n < st.boredFrom) return 0;
+    return Math.min(0.9, st.boredChance + (n - st.boredFrom) * st.boredStep);
+  }
+
+  function rollEvent(s, rng) {
+    const b = B();
+    const slot = slotOf(s);
+    if (s.phase !== 'train' || slot.sleepOnly) return null;
+    if (rng() >= b.EVENT_CHANCE) return null;
+    const list = b.EVENTS.filter((e) => !e.day || slot.start < 19);
+    let total = list.reduce((a, e) => a + e.w, 0);
+    let x = rng() * total;
+    let ev = list[list.length - 1];
+    for (const e of list) { x -= e.w; if (x <= 0) { ev = e; break; } }
+    const before = snapshot(s);
+    for (const k in ev.eff) {
+      const v = ev.eff[k];
+      if (k === 'hp') s.hp = clamp(s.hp + v, 1, s.hpMax);
+      else if (k === 'money') s.money += v;
+      else if (k === 'bond') s.bond = clamp(s.bond + v, 0, 100);
+      else s[k] = clamp(s[k] + v, 0, b.STAT_MAX);
+    }
+    return { id: ev.id, text: ev.text, before, after: snapshot(s) };
+  }
+
+  function sickChance(s) {
+    const c = B().SICK;
+    const dirt = (B().STAT_MAX - s.clean) / B().STAT_MAX;
+    return c.base * Math.pow(clamp(dirt, 0, 1), c.curve);
+  }
+
+  // 行動を実行する。rng は 0〜1 を返す関数。
+  function doAction(s, act, rng = Math.random) {
+    const b = B();
+    const chk = canDo(s, act);
+    if (!chk.ok) return { ok: false, why: chk.why };
+    const p = preview(s, act);
+    const before = snapshot(s);
+    const notes = [];
+
+    // 飽き（同じ行動を続けすぎたとき）
+    let bored = false;
+    if (rng() < boredChance(s, act)) {
+      bored = true;
+      for (const k in p.gain) if (p.gain[k] > 0) p.gain[k] = Math.floor(p.gain[k] * b.STREAK.boredMult);
+      if (p.money) p.money = Math.floor(p.money * b.STREAK.boredMult);
+      notes.push('同じことばかりで飽きちゃった…あまり身につかなかった');
+      s.streak = { act: null, n: 0 };
+    } else if (b.STREAK.acts.includes(act)) {
+      s.streak = { act, n: streakNext(s, act) };
+      if (p.streakBonus) notes.push(`${s.streak.n}回連続でノッてきた！いつもより身についた`);
+    } else {
+      s.streak = { act: null, n: 0 };
+    }
+
+    const grown = {};
+    for (const k in p.gain) {
+      const g = p.gain[k] > 0 ? p.gain[k] * growthMult(s[k]) : p.gain[k];
+      const nv = clamp(s[k] + g, 0, b.STAT_MAX);
+      grown[k] = nv - s[k];
+      s[k] = nv;
+    }
+    s.hp = clamp(s.hp + p.hp, -99, s.hpMax);
+    s.money += p.money;
+    s.bond = clamp(s.bond + p.bond, 0, 100);
+
+    if (act === 'eat' && s.buff.karikari) { s.buff.karikari = false; s.hp = s.hpMax; notes.push('高級カリカリで元気いっぱい！'); }
+    if (['walk', 'climb', 'fight'].includes(act) && s.buff.protein) { s.buff.protein = false; notes.push('筋肉サプリが効いた！'); }
+
+    // ちょっとしたハプニング
+    if (act === 'climb' && rng() < 0.1) { s.hp -= 2; notes.push('足をすべらせて、ちょっと痛かった…'); }
+    if (act === 'job' && rng() < 0.15) { s.money += 20; s.bond = clamp(s.bond + 2, 0, 100); notes.push('常連さんからチップをもらった！'); }
+
+    let sick = null;
+    const mid = snapshot(s); // 行動そのものの結果（時間を進める前）
+    mid.hp = Math.max(0, mid.hp);
+    if (s.hp <= 0) {
+      s.hp = 0;
+      sick = 'tired';
+    } else if (act !== 'sleep' && rng() < sickChance(s)) {
+      sick = 'dirty';
+    }
+
+    const slotBefore = s.slot;
+    const dayBefore = s.day;
+    const events = [];
+    if (sick) {
+      s.sickCount += 1;
+      const endAbs = (s.day - 1) * 24 + b.SLOTS[s.slot].end;
+      s.sickUntil = endAbs + b.SICK.hours;
+      advanceTo(s, (d, i) => absHour(d, i) >= s.sickUntil, events);
+      s.hp = Math.max(s.hp, Math.round(s.hpMax * b.SICK.recoverRate));
+      s.sickUntil = null;
+    } else if (act === 'sleep' && b.SLOTS[s.slot].night) {
+      // 21時に寝たら朝までぐっすり
+      advanceTo(s, (d, i) => d > dayBefore && i === 0, events);
+    } else {
+      advanceTo(s, (d, i) => d > dayBefore || i > slotBefore, events);
+    }
+
+    const after = snapshot(s);
+    s.history.push({ day: dayBefore, slot: slotBefore, act, sick: !!sick, bored });
+    // 新しい時間帯のランダムな出来事
+    const event = rollEvent(s, rng);
+    return { ok: true, act, before, mid, after, grown, notes, sick, bored, events, event, openShop: act === 'shop' };
+  }
+
+  // 条件を満たす枠まで時間を進める（朝のイベントも処理）
+  function advanceTo(s, done, events) {
+    const b = B();
+    for (let guard = 0; guard < 200; guard++) {
+      s.slot += 1;
+      if (s.slot >= b.SLOTS.length) {
+        s.slot = 0;
+        s.day += 1;
+        if (s.day > b.DAYS) { s.phase = 'race'; events.push({ type: 'raceDay' }); return; }
+        events.push(morning(s));
+      }
+      if (done(s.day, s.slot)) return;
+    }
+  }
+
+  function morning(s) {
+    const b = B();
+    const loss = s.gear.roller ? 0 : b.MORNING.cleanLoss; // コロコロがあれば下がらない
+    s.clean = clamp(s.clean - loss, 0, b.STAT_MAX);
+    const pocket = Math.floor(s.bond * b.MORNING.pocketPerBond);
+    s.money += pocket;
+    return { type: 'morning', day: s.day, cleanLoss: loss, pocket };
+  }
+
+  function snapshot(s) {
+    return { hp: s.hp, hpMax: s.hpMax, speed: s.speed, power: s.power, cute: s.cute, clean: s.clean, money: s.money, bond: s.bond };
+  }
+
+  function buy(s, id) {
+    const it = B().ITEMS[id];
+    if (!it) return { ok: false, why: '?' };
+    if (it.kind !== 'use' && s.gear[id]) return { ok: false, why: 'もう持っている' };
+    if (s.money < it.price) return { ok: false, why: 'お金が足りない' };
+    s.money -= it.price;
+    if (it.kind === 'use') s.bag[id] = (s.bag[id] || 0) + 1;
+    else s.gear[id] = true;
+    // 服は、その場所が空いているか今よりかわいければすぐ着る
+    if (it.kind === 'wear') {
+      const cur = s.wear[it.slot] && B().ITEMS[s.wear[it.slot]];
+      if (!cur || cur.cute < it.cute) s.wear[it.slot] = id;
+    }
+    return { ok: true };
+  }
+
+  // 服を着る・ぬぐ
+  function equip(s, id) {
+    const it = B().ITEMS[id];
+    if (!it || it.kind !== 'wear' || !s.gear[id]) return { ok: false, why: '持っていない' };
+    s.wear[it.slot] = id;
+    return { ok: true };
+  }
+  function unequip(s, slot) {
+    if (!s.wear[slot]) return { ok: false, why: '何も着ていない' };
+    s.wear[slot] = null;
+    return { ok: true };
+  }
+
+  function useItem(s, id) {
+    if (!s.bag[id]) return { ok: false, why: '持っていない' };
+    if (id === 'drink') {
+      if (s.hp >= s.hpMax) return { ok: false, why: '体力はまんタン' };
+      s.hp = Math.min(s.hpMax, s.hp + 8);
+    } else if (id === 'protein') {
+      if (s.buff.protein) return { ok: false, why: 'もう効いている' };
+      s.buff.protein = true;
+    } else if (id === 'karikari') {
+      if (s.buff.karikari) return { ok: false, why: 'もう用意してある' };
+      s.buff.karikari = true;
+    }
+    s.bag[id] -= 1;
+    return { ok: true };
+  }
+
+  // -------------------------------------------------------------------
+  // レース（時間を進める計算だけ。描画は race.js）
+  // -------------------------------------------------------------------
+  class RaceSim {
+    constructor(stats) {
+      const r = B().RACE;
+      this.r = r;
+      this.st = stats;
+      // コースの各区間に、ワールド上の開始位置 z0 を付ける
+      let z = 0;
+      this.segs = r.course.map((c) => {
+        const sg = { ...c, z0: z };
+        if (c.type === 'run' || c.type === 'human' || c.type === 'push') z += c.len;
+        if (c.type === 'climb') z += 0.6;
+        return sg;
+      });
+      this.finishZ = z;
+      this.seg = 0;
+      this.prog = 0;
+      this.z = 0;
+      this.y = 0;
+      this.t = 0;
+      this.staminaMax = r.staminaBase + stats.hpMax * r.staminaPerHpMax;
+      this.stamina = this.staminaMax;
+      this.carry = null; // 人間に運ばれている途中
+      this.carryDist = 1 + (r.humanCarryMax - 1) * (stats.cute / B().STAT_MAX);
+      this.done = false;
+      this.mode = 'run'; // 描画用: run / dig / climb / carried / push / done
+      this.lastSpeed = 0;
+      this.msgs = [];
+    }
+    get segment() { return this.segs[this.seg]; }
+    get tired() { return this.stamina <= 0; }
+    runSpeed(dash) {
+      const r = this.r;
+      let v = r.runBase + this.st.speed * r.runPerSpeed;
+      if (dash && !this.tired) v *= r.dashMult;
+      if (this.tired) v *= r.tiredMult;
+      if (this.segment && this.segment.cheer) v *= 1 + r.cheerMax * (this.st.bond / 100);
+      return v;
+    }
+    drain(x) { this.stamina = Math.max(0, this.stamina - x); }
+    next() {
+      this.seg += 1;
+      this.prog = 0;
+      if (this.seg >= this.segs.length) { this.done = true; this.mode = 'done'; return; }
+      const sg = this.segment;
+      if (sg.type === 'human') {
+        this.carry = { t: 0, dur: 1.4, from: this.z, dist: this.carryDist };
+        this.msgs.push({ type: 'human', dist: this.carryDist });
+      }
+    }
+    dig() {
+      const sg = this.segment;
+      if (this.done || !sg || sg.type !== 'dig') return 0;
+      const amt = this.r.digBase + this.st.power * this.r.digPerPower;
+      this.prog += amt;
+      this.drain(this.r.digDrain);
+      if (this.prog >= sg.need) this.next();
+      return amt;
+    }
+    step(dt, input = {}) {
+      if (this.done) return;
+      this.t += dt;
+      const sg = this.segment;
+      const r = this.r;
+      if (sg.type === 'run' || (sg.type === 'human' && !this.carry)) {
+        const v = this.runSpeed(input.dash);
+        this.lastSpeed = v;
+        const move = Math.min(v * dt, sg.len - this.prog);
+        this.prog += move;
+        this.z += move;
+        this.y = 0;
+        this.drain((input.dash && !this.tired ? r.dashDrain : r.staminaDrain) * dt);
+        this.mode = 'run';
+        if (this.prog >= sg.len - 1e-6) this.next();
+      } else if (sg.type === 'human' && this.carry) {
+        const c = this.carry;
+        c.t += dt;
+        const k = Math.min(1, c.t / c.dur);
+        const target = Math.min(c.dist, sg.len);
+        this.prog = target * k;
+        this.z = c.from + this.prog;
+        this.y = Math.sin(k * Math.PI) * 1.0 + 0.0;
+        this.mode = 'carried';
+        this.lastSpeed = target / c.dur;
+        if (k >= 1) { this.carry = null; this.y = 0; if (this.prog >= sg.len) this.next(); }
+      } else if (sg.type === 'dig') {
+        this.mode = 'dig';
+        this.lastSpeed = 0;
+        if (input.autoDig) {
+          input._acc = (input._acc || 0) + dt * input.autoDig;
+          while (input._acc >= 1 && this.segment && this.segment.type === 'dig') { input._acc -= 1; this.dig(); }
+        }
+      } else if (sg.type === 'push') {
+        let v = r.pushBase + this.st.power * r.pushPerPower;
+        if (this.tired) v *= r.tiredMult;
+        const move = Math.min(v * dt, sg.len - this.prog);
+        this.prog += move;
+        this.z += move;
+        this.drain(r.staminaDrain * dt);
+        this.mode = 'push';
+        this.lastSpeed = v;
+        if (this.prog >= sg.len - 1e-6) this.next();
+      } else if (sg.type === 'climb') {
+        let rate = r.climbBase + this.st.speed * r.climbPerSpeed + this.st.power * r.climbPerPower;
+        if (this.tired) rate *= r.tiredMult;
+        this.prog += rate * dt;
+        this.y = Math.min(sg.h, this.prog);
+        this.drain(r.staminaDrain * dt);
+        this.mode = 'climb';
+        this.lastSpeed = rate;
+        if (this.prog >= sg.h) { this.z += 0.6; this.y = 0; this.next(); }
+      }
+    }
+    // 自動で最後まで走らせたときのタイム（テスト・目安用）
+    static simulate(stats, opts = {}) {
+      const sim = new RaceSim(stats);
+      const input = { dash: false, autoDig: opts.tapRate || 6 };
+      const dt = 1 / 60;
+      while (!sim.done && sim.t < 600) {
+        input.dash = !!opts.dash && sim.stamina > sim.staminaMax * (opts.dashAt || 0.35);
+        sim.step(dt, input);
+      }
+      return sim.t;
+    }
+  }
+
+  // ライバルの走り。ダッシュの使い方と連打の速さを少しだけばらつかせる。
+  function makeRivals(rng = Math.random) {
+    return B().RACE.rivals.map((r, i) => ({
+      ...r,
+      sim: new RaceSim(r.stats),
+      input: { dash: false, autoDig: 6.5 + rng() * 2.5 },
+      dashAt: 0.3 + rng() * 0.15,
+      lane: i,
+    }));
+  }
+  function stepRival(rv, dt) {
+    rv.input.dash = rv.sim.stamina > rv.sim.staminaMax * rv.dashAt;
+    rv.sim.step(dt, rv.input);
+  }
+
+  function rank(time, rivalTimes) {
+    const beaten = rivalTimes.filter((t) => time < t).length;
+    return { place: rivalTimes.length + 1 - beaten, of: rivalTimes.length + 1 };
+  }
+
+  NR.Game = { STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
+  if (typeof module !== 'undefined') module.exports = NR;
+})();

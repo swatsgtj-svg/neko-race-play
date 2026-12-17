@@ -1,0 +1,750 @@
+// =====================================================================
+// main.js — 画面の切り替え・ボタン・アニメーションの流れ
+// =====================================================================
+(function () {
+  const NR = window.NR;
+  const G = NR.Game;
+  const B = NR.BAL;
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const SAVE_KEY = 'neko_race_save_v1';
+  const BEST_KEY = 'neko_race_best_v1';
+
+  const world = NR.World($('view'));
+  let state = null;
+  let cat = null;
+  let screen = 'title';
+  let titlePattern = 'mike';
+  let pose = 'stand';
+  let poseOpts = {};
+  let busy = false;
+  let sound = true;
+
+  // ---------------------------------------------------------------- 保存
+  function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (_) {} }
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(SAVE_KEY));
+      if (s && s.version === 2 && NR.PATTERNS[s.pattern]) return s; // 古い形式の保存は使わない
+    } catch (_) {}
+    return null;
+  }
+  // 自動保存（localStorage）が使える画面か
+  function storageOK() {
+    try { localStorage.setItem('neko_race_probe', '1'); const ok = localStorage.getItem('neko_race_probe') === '1'; localStorage.removeItem('neko_race_probe'); return ok; } catch (_) { return false; }
+  }
+
+  // ---------------------------------------------------------------- セーブコード
+  // 自動保存が使えない環境（共有リンクで開いた人など）でも、文字列をコピーしておけば続きから遊べる。
+  // 形式: NEKO2.<JSONをbase64にしたもの>.<チェック用2文字>
+  const CODE_HEAD = 'NEKO2';
+  function checksum(str) { let h = 7; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 1296; return h.toString(36).padStart(2, '0'); }
+  function makeCode(s) {
+    const slim = JSON.parse(JSON.stringify(s, (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v)));
+    delete slim.history;
+    const bytes = new TextEncoder().encode(JSON.stringify(slim));
+    let bin = '';
+    bytes.forEach((b) => (bin += String.fromCharCode(b)));
+    const body = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return `${CODE_HEAD}.${body}.${checksum(body)}`;
+  }
+  function readCode(text) {
+    const t = String(text || '').replace(/\s+/g, '');
+    const m = t.match(/^NEKO2\.([A-Za-z0-9_-]+)\.([0-9a-z]{2})$/);
+    if (!m) return { ok: false, why: 'セーブコードの形がちがうようです。最初から最後までまるごと貼り付けてください。' };
+    if (checksum(m[1]) !== m[2]) return { ok: false, why: 'セーブコードの一部が欠けているか、まちがっているようです。' };
+    try {
+      let b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      const bin = atob(b64);
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      const data = JSON.parse(new TextDecoder().decode(bytes));
+      if (!data || data.version !== 2 || !NR.PATTERNS[data.pattern] || !['train', 'race', 'done'].includes(data.phase)) throw new Error('bad');
+      // 足りない項目があっても動くように、新しいゲームの形に重ねる
+      const base = G.newGame(data.name, data.pattern);
+      const st = Object.assign(base, data);
+      st.gear = data.gear || {};
+      st.wear = Object.assign({ head: null, neck: null, body: null }, data.wear || {});
+      st.bag = Object.assign({ protein: 0, drink: 0, karikari: 0 }, data.bag || {});
+      st.buff = Object.assign({ protein: false, karikari: false }, data.buff || {});
+      st.history = [];
+      if (st.phase === 'done') st.phase = 'race';
+      return { ok: true, state: st };
+    } catch (_) {
+      return { ok: false, why: 'セーブコードを読み取れませんでした。' };
+    }
+  }
+
+  function getBest() { try { return Number(localStorage.getItem(BEST_KEY)) || null; } catch (_) { return null; } }
+  function setBest(t) { try { localStorage.setItem(BEST_KEY, String(t)); } catch (_) {} }
+
+  // ---------------------------------------------------------------- 音
+  let actx = null;
+  function ctx() {
+    if (!sound) return null;
+    if (!actx) { const A = window.AudioContext || window.webkitAudioContext; if (A) actx = new A(); }
+    if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
+    return actx;
+  }
+  function meow(soft) {
+    const c = ctx(); if (!c) return;
+    const now = c.currentTime, o = c.createOscillator(), o2 = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter();
+    o.type = 'triangle'; o2.type = 'sine';
+    const a = soft ? 480 : 560, p = soft ? 660 : 820, e = soft ? 390 : 440, d = soft ? 0.36 : 0.48;
+    [[o, 1], [o2, 2]].forEach(([x, m]) => {
+      x.frequency.setValueAtTime(a * m, now);
+      x.frequency.exponentialRampToValueAtTime(p * m, now + d * 0.35);
+      x.frequency.exponentialRampToValueAtTime(e * m, now + d);
+      x.connect(f); x.start(now); x.stop(now + d + 0.02);
+    });
+    f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.8;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(soft ? 0.08 : 0.12, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + d);
+    f.connect(g); g.connect(c.destination);
+  }
+  function chime(notes = [523.25, 659.25, 783.99]) {
+    const c = ctx(); if (!c) return;
+    const now = c.currentTime;
+    notes.forEach((fr, i) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.value = fr;
+      g.gain.setValueAtTime(0.001, now + i * 0.07);
+      g.gain.linearRampToValueAtTime(0.08, now + i * 0.07 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + 0.25);
+      o.connect(g); g.connect(c.destination); o.start(now + i * 0.07); o.stop(now + i * 0.07 + 0.27);
+    });
+  }
+  function thud() {
+    const c = ctx(); if (!c) return;
+    const now = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.type = 'square'; o.frequency.setValueAtTime(140, now); o.frequency.exponentialRampToValueAtTime(60, now + 0.08);
+    g.gain.setValueAtTime(0.05, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    o.connect(g); g.connect(c.destination); o.start(now); o.stop(now + 0.12);
+  }
+
+  // ---------------------------------------------------------------- 演出
+  function pop(text, x, y, color) {
+    const el = document.createElement('div');
+    el.className = 'pop';
+    el.textContent = text;
+    el.style.left = `${Math.max(60, Math.min(innerWidth - 60, x))}px`;
+    el.style.top = `${Math.max(80, y)}px`;
+    if (color) el.style.color = color;
+    $('fx').appendChild(el);
+    setTimeout(() => el.remove(), 1600);
+  }
+  function popAtCat(text, color, dy = 0) {
+    if (!cat) return;
+    const p = world.toScreen(cat.headGroup, 0.4);
+    pop(text, p.x, p.y - 20 + dy, color);
+  }
+
+  // ---------------------------------------------------------------- ダイアログ
+  function modal(title, bodyHtml, buttons) {
+    return new Promise((resolve) => {
+      $('m-title').textContent = title;
+      $('m-body').innerHTML = bodyHtml;
+      const box = $('m-btns');
+      box.innerHTML = '';
+      (buttons || [{ label: 'OK', primary: true }]).forEach((b) => {
+        const el = document.createElement('button');
+        el.className = 'btn' + (b.primary ? ' primary' : '');
+        el.textContent = b.label;
+        el.onclick = () => {
+          if (b.keep) { b.onClick && b.onClick(); return; }
+          $('modal').hidden = true;
+          resolve(b.value !== undefined ? b.value : b.label);
+        };
+        box.appendChild(el);
+      });
+      $('modal').hidden = false;
+      const first = box.querySelector('.primary') || box.firstChild;
+      if (first) setTimeout(() => first.focus({ preventScroll: true }), 50);
+    });
+  }
+
+  // ---------------------------------------------------------------- 猫
+  function setCat(pattern) {
+    if (cat) world.scene.remove(cat.root);
+    cat = NR.createCat(pattern);
+    world.scene.add(cat.root);
+    if (state) { cat.setBuild(state.power); cat.setGear(state.gear, state.wear); }
+  }
+  function idlePose() {
+    pose = 'stand';
+    poseOpts = { bipedal: state && state.power >= 20 };
+  }
+
+  // ---------------------------------------------------------------- 画面切り替え
+  function show(name) {
+    screen = name;
+    ['title', 'train', 'race'].forEach((s) => ($(s).hidden = s !== name));
+  }
+
+  // ---------------------------------------------------------------- タイトル
+  const SWATCH = {
+    hachi: 'linear-gradient(#1f1c1b 0 55%, #faf6f0 55%)',
+    chatora: 'repeating-linear-gradient(100deg,#e3913f 0 7px,#b45f1c 7px 10px)',
+    mike: 'radial-gradient(circle at 30% 35%, #d97724 0 26%, transparent 27%), radial-gradient(circle at 70% 68%, #262322 0 24%, transparent 25%), #faf6f0',
+    saba: 'repeating-linear-gradient(100deg,#a19f98 0 7px,#3b3a37 7px 10px)',
+  };
+  function renderPatterns() {
+    $('patterns').innerHTML = NR.PATTERN_ORDER.map((k) => `<button class="pat ${k === titlePattern ? 'on' : ''}" data-k="${k}"><span class="sw" style="background:${SWATCH[k]}"></span>${NR.PATTERNS[k].name}</button>`).join('');
+    const bonus = B.PATTERN_BONUS[titlePattern] || {};
+    $('pattern-note').textContent = '得意: ' + Object.keys(bonus).map((k) => `${G.STAT_LABEL[k]} +${bonus[k]}`).join('、') + '（はじめから少し高い）';
+  }
+  $('patterns').addEventListener('click', (e) => {
+    const b = e.target.closest('.pat');
+    if (!b) return;
+    titlePattern = b.dataset.k;
+    renderPatterns();
+    setCat(titlePattern);
+    meow(true);
+  });
+
+  function goTitle() {
+    state = null;
+    show('title');
+    world.setMode('home');
+    world.setTime(1);
+    world.showProps(null);
+    setCat(titlePattern);
+    idlePose();
+    renderPatterns();
+    const saved = load();
+    $('storage-note').hidden = storageOK();
+    $('btn-continue').hidden = !saved;
+    if (saved) $('btn-continue').textContent = `つづきから（${saved.name}・${saved.phase === 'train' ? G.dayLabel(saved) : 'レース'}）`;
+  }
+
+  $('btn-start').onclick = async () => {
+    ctx();
+    const name = $('name').value.trim() || 'ねこ';
+    state = G.newGame(name, titlePattern);
+    save();
+    startTrain();
+    await modal(`${state.name}の7日間がはじまる`,
+      `<p>あなたは猫の<b>${esc(state.name)}</b>。8日目のねこレースで1位をめざして、7日間きたえよう。</p>
+      <ul class="notes">
+        <li>1日に8回まで行動できる（21時からは体力${B.NIGHT_MIN_HP}以上のときだけ夜ふかしOK）</li>
+        <li>体力が0になると病気で半日寝込む。清潔感が低いと病気になりやすい</li>
+        <li>同じ行動を続けるとボーナス。でも続けすぎると飽きることも</li>
+        <li>ショッピングに行くとお店でアイテムが買える。服やアクセサリーを身につけると可愛くなる</li>
+        <li>どの行動で何が伸びるかは、やってみてのお楽しみ</li>
+        <li>猫をタップするとなでられる</li>
+      </ul>`, [{ label: 'はじめる', primary: true }]);
+  };
+  $('btn-continue').onclick = () => {
+    ctx();
+    state = load();
+    if (!state) return goTitle();
+    titlePattern = state.pattern;
+    if (state.phase === 'train') startTrain();
+    else raceIntro();
+  };
+
+  $('btn-code').onclick = () => {
+    ctx();
+    $('m-title').textContent = 'セーブコードで再開';
+    $('m-body').innerHTML = `<p class="small">前に控えたセーブコードを貼り付けてください。</p><textarea id="code-in" class="code" rows="5" spellcheck="false" autocomplete="off" placeholder="NEKO2.…"></textarea><p id="code-err" class="small err" hidden></p>`;
+    const box = $('m-btns');
+    box.innerHTML = '';
+    const cancel = document.createElement('button');
+    cancel.className = 'btn';
+    cancel.textContent = 'やめる';
+    cancel.onclick = () => ($('modal').hidden = true);
+    const go = document.createElement('button');
+    go.className = 'btn primary';
+    go.textContent = 'この続きから遊ぶ';
+    go.onclick = () => {
+      const r = readCode($('code-in').value);
+      if (!r.ok) { $('code-err').textContent = r.why; $('code-err').hidden = false; return; }
+      $('modal').hidden = true;
+      state = r.state;
+      titlePattern = state.pattern;
+      save();
+      chime();
+      if (state.phase === 'train') startTrain();
+      else raceIntro();
+    };
+    box.append(cancel, go);
+    $('modal').hidden = false;
+    setTimeout(() => $('code-in').focus(), 50);
+  };
+
+  function saveCodeModal() {
+    if (!state) return;
+    const code = makeCode(state);
+    $('m-title').textContent = 'セーブコード';
+    $('m-body').innerHTML = `<p class="small">このコードをメモ帳などに控えておくと、別の日や別の端末でも、タイトル画面の「セーブコードで再開」から今の続きを遊べます。</p>
+      <textarea id="code-out" class="code" rows="5" readonly spellcheck="false"></textarea>
+      <p id="code-msg" class="small muted">${storageOK() ? 'この端末では自動でも保存されています。' : 'この画面では自動保存が使えないようです。やめる前にコードを控えてください。'}</p>`;
+    $('code-out').value = code;
+    const box = $('m-btns');
+    box.innerHTML = '';
+    const copy = document.createElement('button');
+    copy.className = 'btn primary';
+    copy.textContent = 'コピーする';
+    copy.onclick = async () => {
+      const ta = $('code-out');
+      let ok = false;
+      try { await navigator.clipboard.writeText(code); ok = true; } catch (_) {
+        try { ta.focus(); ta.select(); ok = document.execCommand('copy'); } catch (__) { ok = false; }
+      }
+      $('code-msg').textContent = ok ? 'コピーしました。メモ帳などに貼り付けて残しておいてください。' : 'コピーできませんでした。上の枠を長押しして全部選び、コピーしてください。';
+      if (!ok) { ta.focus(); ta.select(); }
+    };
+    const close = document.createElement('button');
+    close.className = 'btn';
+    close.textContent = 'とじる';
+    close.onclick = () => ($('modal').hidden = true);
+    box.append(close, copy);
+    $('modal').hidden = false;
+  }
+  $('btn-save').onclick = () => { if (!busy) saveCodeModal(); };
+
+  // ---------------------------------------------------------------- 育成
+  function startTrain() {
+    show('train');
+    world.setMode('home');
+    world.resetHomeLight();
+    setCat(state.pattern);
+    idlePose();
+    renderTrain();
+  }
+
+  const KIND = { sleep: 'rest', eat: 'rest', walk: 'train', climb: 'train', fight: 'train', clean: 'life', shop: 'life', job: 'life' };
+  const STAT_COLOR = { hpMax: '#47b36b', speed: '#2f8fd6', power: '#d9534f', cute: '#e86aa6', clean: '#3fb3b0', bond: '#e8772e' };
+
+  function renderTrain() {
+    const s = state;
+    const slot = G.slotOf(s);
+    world.setTime(s.slot);
+    $('h-day').textContent = G.dayLabel(s);
+    $('h-slot').textContent = `${slot.name} ${slot.label}`;
+    $('h-money').textContent = `${s.money.toLocaleString()}円`;
+    $('hp-bar').style.width = `${(s.hp / s.hpMax) * 100}%`;
+    $('hp-bar').style.background = s.hp < s.hpMax * 0.25 ? '#d9534f' : s.hp < s.hpMax * 0.5 ? '#e0a400' : '';
+    $('hp-val').textContent = `${Math.floor(s.hp)} / ${Math.floor(s.hpMax)}`;
+    const rows = [['hpMax', s.hpMax, 30], ['speed', s.speed, 30], ['power', s.power, 30], ['cute', G.cuteOf(s), 30], ['clean', s.clean, 30], ['bond', s.bond, 100]];
+    $('stats').innerHTML = rows.map(([k, v, mx]) => `<div class="stat"><span class="n">${G.STAT_LABEL[k]}</span><span class="val">${Math.floor(v)}</span><span class="mini"><i style="width:${(v / mx) * 100}%;background:${STAT_COLOR[k]}"></i></span></div>`).join('');
+    $('actions').innerHTML = B.ACTION_ORDER.map((a) => {
+      const c = G.canDo(s, a);
+      const name = a === 'sleep' && slot.sleepOnly ? 'おやすみ' : B.ACTIONS[a].name.replace('猫カフェでバイト', 'バイト');
+      // どの行動で何が伸びるかは見せない（ボタンには名前だけ）
+      return `<button class="act ${KIND[a]}" data-a="${a}" ${c.ok ? '' : 'disabled'}><b>${name}</b>${c.ok ? '' : `<span>${c.why}</span>`}</button>`;
+    }).join('');
+    const st = s.streak;
+    let sk = '';
+    if (st && st.act && st.n >= 2) sk = `${B.ACTIONS[st.act].name} ${st.n}回連続中${st.n >= B.STREAK.boredFrom - 1 ? '（そろそろ飽きるかも）' : ''}`;
+    const buffs = [];
+    if (s.buff.protein) buffs.push('サプリ効果中');
+    if (s.buff.karikari) buffs.push('カリカリ用意済み');
+    $('streak').textContent = [sk, ...buffs].filter(Boolean).join('・');
+    cat.setBuild(s.power);
+    cat.setGear(s.gear, s.wear);
+    if (!busy) idlePose();
+  }
+
+  $('actions').addEventListener('click', (e) => {
+    const b = e.target.closest('.act');
+    if (b && !b.disabled) doAct(b.dataset.a);
+  });
+
+  const ACT_POSE = { sleep: 'sleep', eat: 'eat', walk: 'walk', clean: 'clean', climb: 'climb', shop: 'shop', fight: 'fight', job: 'bow' };
+  const ACT_POP = { sleep: 'Zzz', eat: 'もぐもぐ', walk: 'てくてく', clean: 'ふきふき', climb: 'よいしょ！', shop: 'るんるん', fight: 'えいっ！', job: 'いらっしゃいませ' };
+  const ACT_FLAVOR = {
+    sleep: ['ふかふかの寝床でたっぷり休んだ。', 'すやすや…体が軽くなった気がする。'],
+    eat: ['お皿をぴかぴかにした。おなかいっぱい！', '飼い主さんのごはんはやっぱりおいしい。'],
+    walk: ['近所をぐるっとひとまわり。風が気持ちいい。', 'いつもの道を少し遠回りしてみた。'],
+    clean: ['毛づくろいと寝床のおそうじをした。', 'すみずみまできれいにした。すっきり！'],
+    climb: ['キャットタワーのてっぺんまで一気に登った！', '高いところから景色をながめた。'],
+    shop: ['商店街へお出かけ。何を買おうかな？', 'ショーウィンドウをのぞきながら歩いた。'],
+    fight: ['サンドバッグ相手にねこパンチを連打！', 'しっぽをふって気合いを入れ、特訓した。'],
+    job: ['猫カフェでお客さんをおもてなしした。', '看板猫としてがんばった。'],
+  };
+  const ACT_DONE = { sleep: 'ぐっすり寝た', eat: 'ごはんを食べた', walk: '散歩した', clean: 'きれいに掃除した', climb: 'タワーを登った', shop: 'ショッピングに出かけた', fight: '格闘のトレーニングをした', job: '猫カフェでバイトした' };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function doAct(act) {
+    if (busy) return;
+    const slotBefore = G.slotOf(state);
+    const dayBefore = state.day;
+    const r = G.doAction(state, act);
+    if (!r.ok) { popAtCat(r.why); return; }
+    busy = true;
+    document.querySelectorAll('.act').forEach((b) => (b.disabled = true));
+    save();
+    pose = ACT_POSE[act];
+    poseOpts = { speed: 1 };
+    world.showProps(act);
+    if (act === 'climb') {
+      cat.root.position.set(-1.38, 0, -0.9);
+      cat.root.rotation.y = Math.atan2(-0.22, -0.3);
+    }
+    if (act === 'fight' || act === 'climb') thud();
+    meow(act === 'sleep' || act === 'eat');
+    const t0 = performance.now();
+    const dur = 1900;
+    climbAnim = act === 'climb' ? { t0, dur } : null;
+    // 上がった数値は見せず、ひとことだけ出す
+    setTimeout(() => popAtCat(ACT_POP[act]), 500);
+    await wait(dur);
+    climbAnim = null;
+    cat.root.position.set(0, 0, 0);
+    cat.root.rotation.y = 0;
+    world.showProps(null);
+
+    // 結果
+    const notes = r.notes.length ? `<ul class="notes">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
+    const label = act === 'sleep' && slotBefore.sleepOnly ? 'おやすみなさい' : ACT_DONE[act];
+    const fl = ACT_FLAVOR[act];
+    const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : '';
+    await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
+
+    if (r.openShop) await shopModal();
+    if (r.sick) {
+      pose = 'sick';
+      chime([392, 330, 262]);
+      const why = r.sick === 'tired' ? '体力が0になって倒れてしまった…' : '体がよごれていたせいか、病気になってしまった…';
+      const resume = state.phase === 'train' ? `${G.dayLabel(state)} ${G.slotOf(state).label}` : 'レースの日';
+      await modal('病気で寝込んだ', `<p>${why}</p><p>半日ゆっくり休みます。<b>${esc(resume)}</b> から再開、体力は半分まで回復。</p>`, [{ label: 'お大事に', primary: true }]);
+    }
+    for (const ev of r.events) {
+      if (ev.type === 'morning') {
+        renderTrain();
+        await modal(`${G.dayLabel({ day: ev.day })}の朝`, `<p>おはよう！今日もがんばろう。</p>${ev.pocket ? `<p>飼い主さんからおこづかい <b>${ev.pocket}円</b></p>` : ''}${ev.day === B.DAYS ? '<p><b>明日はいよいよレース本番！</b></p>' : ''}`);
+      }
+    }
+    if (r.event) {
+      renderTrain();
+      chime([659.25, 783.99]);
+      await modal('できごと', `<p>${esc(r.event.text)}</p>`);
+    }
+    busy = false;
+    save();
+    if (state.phase !== 'train') return raceIntro();
+    renderTrain();
+    if (state.day !== dayBefore) chime();
+  }
+  let climbAnim = null;
+
+  // お店
+  // 服の可愛さを ♥ の数で（数字は出さない）
+  const cuteLevel = (it) => (it.cute >= 7 ? 3 : it.cute >= 5 ? 2 : 1);
+  function shopModal() {
+    return new Promise((resolve) => {
+      const draw = () => {
+        const row = (id) => {
+          const it = B.ITEMS[id];
+          const owned = it.kind === 'use' ? state.bag[id] || 0 : state.gear[id];
+          const can = it.kind === 'use' ? state.money >= it.price : !owned && state.money >= it.price;
+          const tag = it.kind === 'use' ? `<span class="tag">×${owned}</span>` : owned ? '<span class="tag">持っている</span>' : '';
+          const d = it.kind === 'wear' ? `${B.WEAR_SLOTS[it.slot]}につける　かわいさ ${'♥'.repeat(cuteLevel(it))}` : it.desc;
+          return `<div class="item"><b>${it.name}${tag}</b><span class="d">${d}</span><button class="btn ${can ? 'primary' : ''}" data-buy="${id}" ${can ? '' : 'disabled'}>${it.price}円</button></div>`;
+        };
+        const group = (title, kind) => `<h4 class="shop-h">${title}</h4><div class="items">${B.ITEM_ORDER.filter((id) => B.ITEMS[id].kind === kind).map(row).join('')}</div>`;
+        $('m-body').innerHTML = `<p class="small muted">所持金 <b>${state.money}円</b>。服は買うとすぐ身につけます（持ち物から着がえられます）。</p>`
+          + group('おしゃれ（身につけると可愛くなる）', 'wear') + group('トレーニング道具（ずっと効く）', 'gear') + group('消耗品', 'use');
+      };
+      $('m-title').textContent = 'ねこ用品のお店';
+      draw();
+      $('m-body').onclick = (e) => {
+        const b = e.target.closest('[data-buy]');
+        if (!b) return;
+        const res = G.buy(state, b.dataset.buy);
+        if (res.ok) { chime([659.25, 880]); save(); renderTrain(); cat.setGear(state.gear, state.wear); }
+        draw();
+      };
+      const box = $('m-btns');
+      box.innerHTML = '';
+      const done = document.createElement('button');
+      done.className = 'btn primary';
+      done.textContent = 'お店を出る';
+      done.onclick = () => { $('m-body').onclick = null; $('modal').hidden = true; resolve(); };
+      box.appendChild(done);
+      $('modal').hidden = false;
+    });
+  }
+
+  // アイテム（持ち物）
+  $('btn-bag').onclick = () => {
+    if (busy || !state) return;
+    const draw = () => {
+      const uses = ['drink', 'protein', 'karikari'];
+      const tools = Object.keys(state.gear).filter((k) => state.gear[k] && B.ITEMS[k].kind === 'gear');
+      const wearRows = Object.keys(B.WEAR_SLOTS).map((slot) => {
+        const mine = B.ITEM_ORDER.filter((id) => B.ITEMS[id].kind === 'wear' && B.ITEMS[id].slot === slot && state.gear[id]);
+        const opts = mine.map((id) => `<button class="chip ${state.wear[slot] === id ? 'on' : ''}" data-wear="${id}">${B.ITEMS[id].name}</button>`).join('');
+        return `<div class="wear-row"><span class="slot">${B.WEAR_SLOTS[slot]}</span>${opts || '<span class="muted small">まだない</span>'}${state.wear[slot] ? `<button class="chip off" data-off="${slot}">はずす</button>` : ''}</div>`;
+      }).join('');
+      $('m-body').innerHTML = `<h4 class="shop-h">おしゃれ</h4>${wearRows}<h4 class="shop-h">消耗品</h4><div class="items">${uses.map((id) => {
+        const it = B.ITEMS[id];
+        const n = state.bag[id] || 0;
+        return `<div class="item"><b>${it.name}<span class="tag">×${n}</span></b><span class="d">${it.desc}</span><button class="btn ${n ? 'primary' : ''}" data-use="${id}" ${n ? '' : 'disabled'}>使う</button></div>`;
+      }).join('')}</div><p class="small muted">トレーニング道具: ${tools.length ? tools.map((g) => B.ITEMS[g].name).join('、') : 'まだない（ショッピングで買える）'}</p>`;
+    };
+    $('m-title').textContent = '持ち物';
+    draw();
+    $('m-body').onclick = (e) => {
+      const w = e.target.closest('[data-wear]');
+      const off = e.target.closest('[data-off]');
+      if (w || off) {
+        if (w) G.equip(state, w.dataset.wear); else G.unequip(state, off.dataset.off);
+        meow(true); save(); renderTrain(); draw();
+        return;
+      }
+      const b = e.target.closest('[data-use]');
+      if (!b) return;
+      const res = G.useItem(state, b.dataset.use);
+      if (res.ok) { chime([523.25, 783.99]); save(); renderTrain(); popAtCat(B.ITEMS[b.dataset.use].name + '！'); }
+      else popAtCat(res.why);
+      draw();
+    };
+    const box = $('m-btns');
+    box.innerHTML = '';
+    const close = document.createElement('button');
+    close.className = 'btn primary';
+    close.textContent = 'とじる';
+    close.onclick = () => { $('m-body').onclick = null; $('modal').hidden = true; };
+    box.appendChild(close);
+    $('modal').hidden = false;
+  };
+
+  $('btn-sound').onclick = () => {
+    sound = !sound;
+    $('btn-sound').textContent = sound ? '音 ON' : '音 OFF';
+  };
+
+  // 猫をなでる
+  world.setTap((x, y) => {
+    if (screen === 'race' || !cat || busy) return;
+    if (world.hits(x, y, cat.root)) {
+      cat.petTimer = 1.6;
+      meow(true);
+      pop('ゴロゴロ…', x, y - 40);
+    }
+  });
+
+  // ---------------------------------------------------------------- レース
+  let race = null;
+  const PLAYER_LANE = 3;
+  const RIVAL_LANES = [0, 1, 2, 4, 5, 6, 7];
+
+  function typeOf(st) {
+    const best = ['hpMax', 'speed', 'power', 'cute'].sort((a, b) => st[b] - st[a])[0];
+    return { hpMax: 'スタミナ', speed: '速さ', power: '強さ', cute: '可愛さ' }[best];
+  }
+
+  async function raceIntro() {
+    show('race');
+    $('r-msg').textContent = '';
+    $('btn-race').disabled = true;
+    setupRace();
+    const st = state;
+    const rivals = B.RACE.rivals.map((r) => `<div><span>${esc(r.name)}（${NR.PATTERNS[r.pattern].name}）</span><span class="muted">得意: ${typeOf(r.stats)}</span></div>`).join('');
+    await modal('ねこレース本番！',
+      `<p><b>${esc(st.name)}</b>の最終ステータス：体力MAX ${Math.floor(st.hpMax)}・速さ ${Math.floor(st.speed)}・強さ ${Math.floor(st.power)}・可愛さ ${Math.floor(G.cuteOf(st))}・なつき度 ${Math.floor(st.bond)}</p>
+      <p class="small">コース：スタート直線 → <b>穴掘り</b>（連打。強さが高いほど1回でたくさん掘れる）→ <b>塀のぼり</b>（速さ・強さ）→ <b>人間エリア</b>（可愛いほど抱っこで運んでもらえる）→ <b>岩おし</b>（強さ）→ ゴール前の直線（飼い主さんの応援で、なつき度が高いほど速くなる）</p>
+      <p class="small">走っている間はボタン長押しでダッシュ。スタミナ（体力MAXで決まる）を使い切ると遅くなる。</p>
+      <div class="rival-list">${rivals}</div>`,
+      [{ label: 'スタート！', primary: true }]);
+    await countdown();
+    race.running = true;
+    race.start = performance.now();
+    $('btn-race').disabled = false;
+  }
+
+  function setupRace() {
+    world.setMode('race');
+    const st = state;
+    const sim = new G.RaceSim(G.raceStats(st));
+    const rivals = G.makeRivals();
+    const r3 = world.buildRace(sim.segs, sim.finishZ, 8);
+    setCat(st.pattern);
+    world.scene.remove(cat.root);
+    r3.g.add(cat.root);
+    cat.root.position.set(world.laneX(PLAYER_LANE), 0, 0);
+    rivals.forEach((rv, i) => {
+      rv.lane = RIVAL_LANES[i];
+      rv.cat = NR.createCat(rv.pattern, { shadows: false });
+      rv.cat.setBuild(rv.stats.power);
+      rv.cat.root.position.set(world.laneX(rv.lane), 0, 0);
+      r3.g.add(rv.cat.root);
+    });
+    race = { sim, rivals, r3, running: false, holding: false, done: false, tiredShown: false, segShown: -1, finishedAt: null, resultShown: false };
+    world.snapRaceCamera(cat.root.position);
+    // 進み具合のバー
+    $('r-track').innerHTML = '<span class="goal">GOAL</span>' + rivals.map((rv, i) => `<span class="dot" id="dot-${i}" style="background:${dotColor(rv.pattern)}"></span>`).join('') + `<span class="dot me" id="dot-me" style="background:${dotColor(st.pattern)}"></span>`;
+    updateRaceHud();
+  }
+  function dotColor(p) { return { hachi: '#2b2725', chatora: '#e3913f', mike: '#f3ede2', saba: '#8f8d86' }[p]; }
+
+  async function countdown() {
+    const el = $('countdown');
+    el.hidden = false;
+    for (const n of ['3', '2', '1']) { el.textContent = n; chime([440]); await wait(700); }
+    el.textContent = 'GO!';
+    chime([880, 1046.5]);
+    setTimeout(() => (el.hidden = true), 600);
+  }
+
+  function updateRaceHud() {
+    const { sim } = race;
+    $('r-seg').textContent = sim.done ? 'ゴール！' : sim.segment.name;
+    $('r-time').textContent = sim.t.toFixed(2);
+    $('st-bar').style.width = `${(sim.stamina / sim.staminaMax) * 100}%`;
+    $('st-bar').style.background = sim.tired ? '#d9534f' : '';
+    $('dot-me').style.left = `${Math.min(100, (sim.z / sim.finishZ) * 100)}%`;
+    race.rivals.forEach((rv, i) => ($(`dot-${i}`).style.left = `${Math.min(100, (rv.sim.z / rv.sim.finishZ) * 100)}%`));
+    const btn = $('btn-race');
+    const dig = !sim.done && sim.segment.type === 'dig';
+    btn.classList.toggle('dig', dig);
+    const want = sim.done ? 'ゴール！' : dig ? 'ほる！（連打）' : sim.segment.type === 'run' || (sim.segment.type === 'human' && !sim.carry) ? 'ダッシュ（長押し）' : 'がんばれ！';
+    if (btn.textContent !== want) btn.textContent = want;
+  }
+
+  function raceMsg(t) { $('r-msg').textContent = t; }
+
+  const btnRace = $('btn-race');
+  function pressRace(e) {
+    e.preventDefault();
+    if (!race || !race.running || race.sim.done) return;
+    if (race.sim.segment.type === 'dig') {
+      const amt = race.sim.dig();
+      thud();
+      const p = world.toScreen(cat.headGroup, 0.2);
+      pop(`ザクッ +${amt.toFixed(1)}`, p.x + (Math.random() - 0.5) * 60, p.y - 10, '#ffe2b8');
+    } else race.holding = true;
+  }
+  function releaseRace() { if (race) race.holding = false; }
+  btnRace.addEventListener('pointerdown', pressRace);
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btnRace.addEventListener(ev, releaseRace));
+  addEventListener('keydown', (e) => { if (e.code === 'Space' && screen === 'race') { if (!e.repeat || race.sim.segment.type !== 'dig') pressRace(e); } });
+  addEventListener('keyup', (e) => { if (e.code === 'Space') releaseRace(); });
+
+  function placeCat(c, sim, lane, t, dt, isMe, perLane) {
+    const x = world.laneX(lane);
+    const sg = sim.segment;
+    let z = sim.z, y = 0;
+    let p = 'run', o = { speed: Math.max(0.6, sim.lastSpeed / 4.5) };
+    if (sim.done) { p = isMe ? 'cheer' : 'sit'; o = {}; }
+    else if (sim.mode === 'dig') {
+      p = 'dig';
+      const m = perLane.mounds[sim.seg];
+      if (m) { const k = Math.max(0.05, 1 - sim.prog / sg.need); m.scale.set(0.9 * k, 1.1 * k, 0.8 * k); }
+    } else if (sim.mode === 'climb') { p = 'climb'; z = sim.z - 0.35; y = sim.y; }
+    else if (sim.mode === 'carried') {
+      p = 'carried';
+      y = 1.0 + sim.y * 0.3;
+      const h = perLane.humans[sim.seg];
+      if (h) {
+        h.position.z = sim.z - 0.25;
+        h.position.x = x + 0.2;
+        h.rotation.y = 0;
+        h.userData.arms.forEach((a) => (a.rotation.x = -1.3));
+        h.userData.legs.forEach((l, i) => (l.rotation.x = Math.sin(t * 12 + i * Math.PI) * 0.6));
+      }
+    } else if (sim.mode === 'push') {
+      p = 'push';
+      const r = perLane.rocks[sim.seg];
+      if (r) { r.position.z = sim.z + 0.95; r.rotation.x += sim.lastSpeed * dt / 0.55; }
+    }
+    // 終わった障害物をかたづける
+    Object.keys(perLane.mounds).forEach((si) => { if (sim.seg > si) perLane.mounds[si].visible = false; });
+    Object.keys(perLane.rocks).forEach((si) => { if (sim.seg > si || sim.done) { const r = perLane.rocks[si]; r.scale.multiplyScalar(Math.max(0, 1 - dt * 4)); } });
+    Object.keys(perLane.humans).forEach((si) => {
+      if (sim.seg > si || sim.done) { const h = perLane.humans[si]; h.userData.arms.forEach((a) => (a.rotation.x *= 0.9)); h.userData.legs.forEach((l) => (l.rotation.x *= 0.9)); }
+    });
+    c.root.position.set(x, y, z);
+    c.animate(t, dt, p, o);
+  }
+
+  function tickRace(t, dt) {
+    const { sim, rivals, r3 } = race;
+    if (race.running) {
+      sim.step(dt, { dash: race.holding });
+      rivals.forEach((rv) => { if (!rv.sim.done) G.stepRival(rv, dt); });
+      // メッセージ
+      if (sim.seg !== race.segShown && !sim.done) {
+        race.segShown = sim.seg;
+        const sg = sim.segment;
+        raceMsg({ dig: '連打で穴を掘れ！', climb: '塀をよじのぼれ！', push: '岩を押して進め！', human: '人間がいる…！', run: sg.cheer ? '飼い主さん「がんばれー！」' : '' }[sg.type] || '');
+      }
+      while (sim.msgs.length) {
+        const m = sim.msgs.shift();
+        if (m.type === 'human') {
+          raceMsg(`人間「かわいい〜！」${m.dist.toFixed(0)}m 抱っこで運んでくれた`);
+          meow(true);
+        }
+      }
+      if (sim.tired && !race.tiredShown) { race.tiredShown = true; raceMsg('スタミナ切れ… 足がおそくなった'); }
+      if (sim.done && race.finishedAt === null) {
+        race.finishedAt = t;
+        race.running = sim.done ? 'after' : true;
+        chime([523.25, 659.25, 783.99, 1046.5]);
+        raceMsg(`ゴール！ ${sim.t.toFixed(2)}秒`);
+      }
+    }
+    if (race.running === 'after') {
+      rivals.forEach((rv) => { if (!rv.sim.done) G.stepRival(rv, dt); });
+      if (t - race.finishedAt > 2.5 && !race.resultShown) { race.resultShown = true; showResult(); }
+    }
+    const lanes = r3.perLane;
+    placeCat(cat, sim, PLAYER_LANE, t, dt, true, lanes[PLAYER_LANE]);
+    rivals.forEach((rv) => placeCat(rv.cat, rv.sim, rv.lane, t + rv.lane, dt, false, lanes[rv.lane]));
+    if (r3.ownerR) {
+      r3.ownerR.userData.arms.forEach((a, i) => (a.rotation.z = (i ? -1 : 1) * (2.3 + Math.sin(t * 8 + i) * 0.3)));
+    }
+    world.updateRaceCamera(dt, cat.root.position, sim.mode === 'climb');
+    updateRaceHud();
+  }
+
+  async function showResult() {
+    const { sim, rivals } = race;
+    // まだ走っているライバルは最後まで計算
+    rivals.forEach((rv) => { let g = 0; while (!rv.sim.done && g++ < 60000) G.stepRival(rv, 1 / 60); });
+    const rows = [{ name: state.name, time: sim.t, me: true }, ...rivals.map((rv) => ({ name: rv.name, time: rv.sim.t }))].sort((a, b) => a.time - b.time);
+    const place = rows.findIndex((r) => r.me) + 1;
+    const best = getBest();
+    const newBest = !best || sim.t < best;
+    if (newBest) setBest(sim.t);
+    state.phase = 'done';
+    state.lastRace = { time: sim.t, place };
+    save();
+    const head = place === 1 ? '優勝！ねこレースチャンピオン！' : place <= 3 ? `${place}位！表彰台に立った！` : `${place}位。次はもっと鍛えよう`;
+    const table = `<table class="ranking">${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}"><td>${i + 1}位</td><td>${esc(r.name)}</td><td>${r.time.toFixed(2)}秒</td></tr>`).join('')}</table>`;
+    const res = await modal(head,
+      `<div class="big-result">${sim.t.toFixed(2)}秒</div><p class="small muted">${newBest ? 'じぶん新記録！' : `じぶんの最高記録 ${best.toFixed(2)}秒`}</p>${table}`,
+      [{ label: 'もう一度走る', value: 'again' }, { label: '新しく育てる', primary: true, value: 'new' }]);
+    if (res === 'again') { state.phase = 'race'; save(); raceIntro(); }
+    else { try { localStorage.removeItem(SAVE_KEY); } catch (_) {} goTitle(); }
+  }
+
+  // ---------------------------------------------------------------- ループ
+  const clock = new THREE.Clock();
+  function loop() {
+    requestAnimationFrame(loop);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const t = clock.elapsedTime;
+    if (screen === 'race' && race) {
+      tickRace(t, dt);
+    } else if (cat) {
+      if (climbAnim) {
+        const k = Math.min(1, (performance.now() - climbAnim.t0) / climbAnim.dur);
+        cat.root.position.y = Math.sin(k * Math.PI) * 0.9;
+      }
+      cat.animate(t, dt, pose, poseOpts);
+      if (pose === 'walk') world.props.steps.children.forEach((d) => { d.position.z -= dt * 1.45; if (d.position.z < -2.6) d.position.z += 5.2; });
+      if (pose === 'fight') world.props.bag.rotation.x = Math.sin(t * 9) * 0.15;
+      const lookY = pose === 'sleep' || pose === 'sick' ? 0.35 : pose === 'climb' ? 1.0 : 0.6;
+      world.updateHomeCamera(dt, lookY, screen === 'title');
+      if ((pose === 'sleep' || pose === 'sick') && Math.floor(t * 0.7) !== loop.z) { loop.z = Math.floor(t * 0.7); popAtCat(pose === 'sick' ? 'うーん…' : 'Zzz', '#c7d2fe'); }
+    }
+    world.render();
+  }
+
+  goTitle();
+  loop();
+})();

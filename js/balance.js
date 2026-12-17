@@ -1,0 +1,157 @@
+// =====================================================================
+// balance.js — ゲームの数値（バランス）をすべてここにまとめています。
+// =====================================================================
+(function () {
+  const NR = (window.NR = window.NR || {});
+
+  NR.BAL = {
+    STAT_MAX: 30, // パラメータの上限（体力MAX・速さ・強さ・可愛さ・清潔感）
+    // 能力が高いほど伸びにくい: 実際の上がり幅 = 上がり幅 × max(growthMin, 1 - 今の値 / growthDiv)
+    growthDiv: 40,
+    growthMin: 0.25,
+    DAYS: 7, // 育成する日数
+
+    // ゲーム開始時の値（柄ボーナスはこのあと足す）
+    START: { hpMax: 12, speed: 3, power: 3, cute: 3, clean: 12, money: 100, bond: 20 },
+
+    // 1日の行動枠（start / end は 0時からの時間。24 = 夜中0時）
+    SLOTS: [
+      { label: '8:00〜9:00', name: '朝', start: 8, end: 9 },
+      { label: '9:00〜12:00', name: '午前', start: 9, end: 12 },
+      { label: '12:00〜13:00', name: 'お昼', start: 12, end: 13 },
+      { label: '14:00〜17:00', name: '午後', start: 14, end: 17 },
+      { label: '17:00〜18:00', name: '夕方', start: 17, end: 18 },
+      { label: '19:00〜21:00', name: '夜', start: 19, end: 21 },
+      { label: '21:00〜24:00', name: '夜ふかし', start: 21, end: 24, night: true },
+      { label: '24:00〜', name: '深夜', start: 24, end: 32, sleepOnly: true },
+    ],
+    NIGHT_MIN_HP: 10, // 21時以降に「寝る」以外ができる体力
+
+    // 毎朝おこること
+    MORNING: {
+      cleanLoss: 1, // 清潔感が毎朝これだけ下がる
+      pocketPerBond: 0.5, // おこづかい = なつき度 × これ（円、切り捨て）
+    },
+
+    // 病気
+    SICK: {
+      hours: 12, // 寝込む時間（半日）
+      recoverRate: 0.5, // 治ったあとの体力（MAXに対する割合）
+      // 行動するたびに病気になる確率 = base × ((30 - 清潔感) / 30) ^ curve
+      base: 0.06,
+      curve: 1.5,
+    },
+
+    // 行動。hp はマイナスが消費。rate は体力MAXに対する回復割合。
+    ACTIONS: {
+      sleep: { name: '寝る', desc: '体力回復', hpRate: 0.5, hpRateNight: 1.0, hpRateLate: 0.8 },
+      eat: { name: '食べる', desc: '体力回復・なつき度', hpRate: 0.35, hpMin: 4, bond: 5 },
+      walk: { name: '散歩', desc: '体力MAX・速さ・強さ', hp: -4, gain: { hpMax: 2, speed: 1, power: 1, clean: -1 } },
+      clean: { name: '掃除', desc: '清潔感', hp: -2, gain: { clean: 4 } },
+      climb: { name: '登る', desc: '速さ大', hp: -8, gain: { speed: 3, clean: -1 } },
+      shop: { name: 'ショッピング', desc: 'お買い物', hp: -2 }, // お店が開く。能力は上がらない
+      fight: { name: '格闘', desc: '強さ大', hp: -8, gain: { power: 3, clean: -1 } },
+      job: { name: '猫カフェでバイト', desc: 'お金', hp: -5, moneyBase: 40, moneyPerCute: 2 },
+    },
+    ACTION_ORDER: ['sleep', 'eat', 'walk', 'clean', 'climb', 'shop', 'fight', 'job'],
+
+    // お店のアイテム（ショッピングをした時だけ買える）
+    // kind: 'gear' は一度買えばずっと効く道具。'wear' は身につけると可愛さが上がる服・アクセサリー
+    //       （頭・首・体に1つずつ。持ち物から着がえられる）。'use' は使うとなくなる消耗品。
+    // desc は画面に出す説明。どの行動で何がどれだけ上がるかは見せないように、数字は書かない。
+    ITEMS: {
+      wristband: { name: '筋トレリストバンド', kind: 'gear', price: 300, desc: '格闘と散歩のトレーニングがはかどる', fx: { fight: { power: 2 }, walk: { power: 1 } } },
+      shoes: { name: '肉球スパイク', kind: 'gear', price: 300, desc: '登ると散歩がはかどる', fx: { climb: { speed: 2 }, walk: { speed: 1 } } },
+      jersey: { name: 'ねこジャージ', kind: 'gear', price: 250, desc: '散歩がらくになり、体力もつきやすい', fx: { walk: { hpMax: 1 } }, walkHp: 1 },
+      roller: { name: 'コロコロ', kind: 'gear', price: 150, desc: '掃除がはかどり、毎朝よごれにくくなる', fx: { clean: { clean: 3 } }, noMorningDirt: true },
+      ribbon: { name: 'おしゃれリボン', kind: 'wear', slot: 'head', cute: 3, price: 80 },
+      knit: { name: 'ぽんぽんニット帽', kind: 'wear', slot: 'head', cute: 5, price: 180 },
+      crown: { name: '小さな王冠', kind: 'wear', slot: 'head', cute: 8, price: 350 },
+      bell: { name: '鈴の首輪', kind: 'wear', slot: 'neck', cute: 3, price: 80 },
+      bowtie: { name: 'ちょうネクタイ', kind: 'wear', slot: 'neck', cute: 5, price: 180 },
+      pearl: { name: 'パールの首飾り', kind: 'wear', slot: 'neck', cute: 7, price: 320 },
+      tshirt: { name: 'しましまシャツ', kind: 'wear', slot: 'body', cute: 3, price: 100 },
+      sweater: { name: 'ふわふわセーター', kind: 'wear', slot: 'body', cute: 5, price: 200 },
+      cape: { name: 'きらきらケープ', kind: 'wear', slot: 'body', cute: 8, price: 380 },
+      protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: '次の散歩・登る・格闘の効き目が2倍' },
+      drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）' },
+      karikari: { name: '高級カリカリ', kind: 'use', price: 100, desc: '次の「食べる」で元気満タン、体もじょうぶに' },
+    },
+    ITEM_ORDER: ['wristband', 'shoes', 'jersey', 'roller', 'ribbon', 'knit', 'crown', 'bell', 'bowtie', 'pearl', 'tshirt', 'sweater', 'cape', 'protein', 'drink', 'karikari'],
+    WEAR_SLOTS: { head: '頭', neck: '首', body: '体' },
+
+    // 時間帯ごとのランダムな出来事（新しい時間帯になったときに起きるかも）
+    EVENT_CHANCE: 0.22,
+    EVENTS: [
+      { id: 'banana', w: 3, text: 'バナナが落ちていた！食べたら元気が出た', eff: { hp: 5 } },
+      { id: 'coin', w: 3, text: '道で50円を拾った！', eff: { money: 50 } },
+      { id: 'bigcoin', w: 0.7, text: 'ピカピカの500円玉…ではなく150円を拾った！', eff: { money: 150 } },
+      { id: 'snack', w: 2, text: '飼い主さんがこっそりおやつをくれた', eff: { hp: 2, bond: 5 } },
+      { id: 'sun', w: 2, text: 'ひなたぼっこでぽかぽか', eff: { hp: 3 }, day: true },
+      { id: 'puddle', w: 2, text: '水たまりにはまってどろんこ…', eff: { clean: -2 } },
+      { id: 'crow', w: 1.5, text: 'カラスに追いかけられた！にげ足がきたえられた', eff: { hp: -3, speed: 1 } },
+      { id: 'brush', w: 1.2, text: '飼い主さんがブラッシングしてくれた', eff: { clean: 2, bond: 2 } },
+    ],
+
+    // 同じ行動を続けたときのボーナスと「飽き」
+    STREAK: {
+      acts: ['walk', 'clean', 'climb', 'fight', 'job'], // 対象の行動
+      bonus2: 1, // 2回連続: 上がる能力すべてに +1
+      bonus3: 2, // 3回以上連続: +2
+      boredFrom: 3, // 3回目から飽きることがある
+      boredChance: 0.3, // 3回目で30%、4回目以降は +20% ずつ
+      boredStep: 0.2,
+      boredMult: 0.5, // 飽きたときは上がり幅が半分（切り捨て）
+    },
+
+    // 柄ごとのちょっとした得意（はじめの値に足す）
+    PATTERN_BONUS: {
+      mike: { cute: 2 },
+      hachi: { hpMax: 2 },
+      chatora: { power: 2 },
+      saba: { speed: 2 },
+    },
+
+    // レース
+    RACE: {
+      // コース。上から順番に進みます（len はメートル）。
+      course: [
+        { type: 'run', len: 25, name: 'スタート直線' },
+        { type: 'dig', need: 70, name: '穴掘りゾーン（連打！）' },
+        { type: 'run', len: 25, name: 'まっすぐ道' },
+        { type: 'climb', h: 2.4, name: '塀のぼり' },
+        { type: 'human', len: 50, name: '人間エリア' },
+        { type: 'push', len: 12, name: '岩おしゾーン' },
+        { type: 'run', len: 40, name: 'ゴール前の直線', cheer: true },
+      ],
+      digBase: 1.0, // 1回の連打で掘る量 = digBase + 強さ × digPerPower
+      digPerPower: 0.2,
+      climbBase: 0.3, // 登る速さ(m/秒) = climbBase + 速さ × climbPerSpeed + 強さ × climbPerPower
+      climbPerSpeed: 0.025,
+      climbPerPower: 0.025,
+      humanCarryMax: 40, // 可愛さ30のとき人間が運んでくれる距離（可愛さに比例、最低1m）
+      pushBase: 0.6, // 岩を押す速さ(m/秒) = pushBase + 強さ × pushPerPower
+      pushPerPower: 0.07,
+      runBase: 3.0, // 走る速さ(m/秒) = runBase + 速さ × runPerSpeed
+      runPerSpeed: 0.10,
+      staminaBase: 15, // レースのスタミナ = staminaBase + 体力MAX × staminaPerHpMax
+      staminaPerHpMax: 2.0,
+      staminaDrain: 1.0, // 1秒あたりの消費（走る・登る）
+      dashMult: 1.35, // ダッシュ中の速さ倍率
+      dashDrain: 3.0, // ダッシュ中の1秒あたりの消費
+      digDrain: 0.3, // 1回掘るごとの消費
+      tiredMult: 0.55, // スタミナ切れのときの速さ倍率
+      cheerMax: 0.2, // 最後の直線で、なつき度100なら速さ +20%（飼い主の応援）
+      // ライバル猫7匹（どれも1週間しっかり鍛えた強敵）
+      rivals: [
+        { name: 'ボス猫ゴン', pattern: 'chatora', stats: { hpMax: 24, speed: 14, power: 26, cute: 6, bond: 40 } },
+        { name: '韋駄天シロ', pattern: 'hachi', stats: { hpMax: 18, speed: 27, power: 13, cute: 12, bond: 50 } },
+        { name: 'アイドルモモ', pattern: 'mike', stats: { hpMax: 18, speed: 17, power: 14, cute: 29, bond: 80 } },
+        { name: 'タフなクロ', pattern: 'hachi', stats: { hpMax: 30, speed: 17, power: 17, cute: 10, bond: 60 } },
+        { name: '万能トラ吉', pattern: 'chatora', stats: { hpMax: 22, speed: 20, power: 18, cute: 16, bond: 60 } },
+        { name: 'クールなサバ', pattern: 'saba', stats: { hpMax: 20, speed: 23, power: 14, cute: 14, bond: 40 } },
+        { name: 'のんびりタマ', pattern: 'mike', stats: { hpMax: 26, speed: 12, power: 12, cute: 22, bond: 90 } },
+      ],
+    },
+  };
+})();

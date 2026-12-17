@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ねこレース</title>
+  <meta name="description" content="猫になって7日間トレーニングし、最後のねこレースでタイムを競う3D育成ゲームの試作版。名前と柄を選び、1日8回の行動で体力MAX・速さ・強さ・可愛さ・清潔感を育て、お店でアイテムを買う。レースでは連打で穴を掘り、塀を登り、人間エリアや岩おしを越えてライバル猫7匹と競う。育成シミュレーション、レースゲーム。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="view"></div>
+  <div id="fx"></div>
+
+  <!-- タイトル -->
+  <section id="title" class="screen">
+    <div class="title-top">
+      <h1>ねこレース</h1>
+      <p class="sub">7日間きたえて、ねこレースで1位をめざそう</p>
+    </div>
+    <div class="panel title-panel">
+      <label class="lbl" for="name">ねこの名前</label>
+      <input id="name" maxlength="10" value="ミケ" autocomplete="off" />
+      <div class="lbl">柄をえらぶ</div>
+      <div id="patterns" class="patterns"></div>
+      <p id="pattern-note" class="note"></p>
+      <button id="btn-start" class="btn primary big">このねこで始める</button>
+      <button id="btn-continue" class="btn ghost" hidden>つづきから</button>
+      <button id="btn-code" class="btn ghost">セーブコードで再開</button>
+      <p id="storage-note" class="note" hidden>この画面では自動保存が使えないようです。途中でやめるときは「セーブ」でセーブコードを控えてください。</p>
+    </div>
+  </section>
+
+  <!-- 育成 -->
+  <section id="train" class="screen" hidden>
+    <header class="panel hud">
+      <div class="row">
+        <div><b id="h-day"></b> <span id="h-slot" class="muted"></span></div>
+        <div class="money" id="h-money"></div>
+      </div>
+      <div class="hp">
+        <span class="k">体力</span>
+        <div class="bar"><i id="hp-bar"></i></div>
+        <span id="hp-val" class="v"></span>
+      </div>
+      <div id="stats" class="stats"></div>
+    </header>
+
+    <div class="dock">
+      <div class="subrow">
+        <button id="btn-bag" class="chip">アイテム</button>
+        <span id="streak" class="muted small"></span>
+        <button id="btn-save" class="chip">セーブ</button>
+        <button id="btn-sound" class="chip" aria-label="音のオンオフ">音 ON</button>
+      </div>
+      <div id="actions" class="actions"></div>
+    </div>
+  </section>
+
+  <!-- レース -->
+  <section id="race" class="screen" hidden>
+    <header class="panel racehud">
+      <div class="row">
+        <b id="r-seg"></b>
+        <b id="r-time" class="time">0.00</b>
+      </div>
+      <div class="hp">
+        <span class="k">スタミナ</span>
+        <div class="bar stamina"><i id="st-bar"></i></div>
+      </div>
+      <div class="track" id="r-track"><span class="goal">GOAL</span></div>
+    </header>
+    <div class="race-dock">
+      <p id="r-msg" class="r-msg"></p>
+      <button id="btn-race" class="btn primary huge">ダッシュ（長押し）</button>
+    </div>
+    <div id="countdown" class="countdown" hidden></div>
+  </section>
+
+  <!-- ダイアログ -->
+  <div id="modal" class="modal" hidden>
+    <div class="panel sheet">
+      <h2 id="m-title"></h2>
+      <div id="m-body" class="m-body"></div>
+      <div id="m-btns" class="m-btns"></div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="js/balance.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/cat.js"></script>
+  <script src="js/world.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
