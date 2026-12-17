@@ -4,6 +4,6 @@
 // supabaseKey: 公開用のキー（publishable key か anon key）。secret key や service_role key は絶対に書かないこと。
 window.NR = window.NR || {};
 NR.CONFIG = {
-  supabaseUrl: '',
-  supabaseKey: '',
+  supabaseUrl: 'https://wdrqbhdqrohxswigyyxq.supabase.co',
+  supabaseKey: 'sb_publishable_yk9ysmeR3cTQuP4xfHHvIw_dvI61Pci',
 };
