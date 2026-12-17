@@ -163,3 +163,13 @@ input { font: inherit; font-size: 17px; font-weight: 700; padding: 10px 12px; bo
 /* セーブコード */
 textarea.code { width: 100%; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); word-break: break-all; resize: vertical; }
 .err { color: #c0392b; }
+
+/* スコア・きろく */
+.score-line { text-align: center; margin: 4px 0 8px; }
+.score-line b { font-size: 22px; color: var(--accent, #e07a2e); }
+.sec { font-size: 14px; margin: 12px 0 6px; }
+.ranking.scores { font-size: 13px; }
+.ranking.scores th { font-size: 11px; color: var(--muted); font-weight: 700; text-align: left; padding: 2px 4px; }
+.ranking.scores td:last-child { font-weight: 400; color: var(--muted); }
+.send-box { margin-top: 12px; }
+.send-row input { width: 100%; box-sizing: border-box; }

@@ -173,13 +173,13 @@
       cheerMax: 0.2, // 最後の直線で、なつき度100なら速さ +20%（飼い主の応援）
       // ライバル猫7匹（どれも1週間しっかり鍛えた強敵。gear はレースに持ってくる道具）
       rivals: [
-        { name: 'ボス猫ゴン', pattern: 'chatora', gear: ['wristband', 'jersey'], stats: { hpMax: 24, speed: 14, power: 26, cute: 6, bond: 40 } },
-        { name: '韋駄天シロ', pattern: 'hachi', gear: ['shoes', 'jersey'], stats: { hpMax: 18, speed: 27, power: 13, cute: 12, bond: 50 } },
-        { name: 'アイドルモモ', pattern: 'mike', gear: ['shoes'], stats: { hpMax: 18, speed: 17, power: 14, cute: 29, bond: 80 } },
-        { name: 'タフなクロ', pattern: 'hachi', gear: ['wristband', 'shoes'], stats: { hpMax: 30, speed: 17, power: 17, cute: 10, bond: 60 } },
-        { name: '万能トラ吉', pattern: 'chatora', gear: ['wristband', 'shoes', 'jersey'], stats: { hpMax: 22, speed: 20, power: 18, cute: 16, bond: 60 } },
-        { name: 'クールなサバ', pattern: 'saba', gear: ['shoes', 'wristband'], stats: { hpMax: 20, speed: 23, power: 14, cute: 14, bond: 40 } },
-        { name: 'のんびりタマ', pattern: 'mike', gear: ['jersey'], stats: { hpMax: 26, speed: 12, power: 12, cute: 22, bond: 90 } },
+        { name: 'ボス猫ゴン', pattern: 'chatora', gear: ['wristband', 'jersey'], stats: { hpMax: 26, speed: 16, power: 28, cute: 6, bond: 40 } },
+        { name: '韋駄天シロ', pattern: 'hachi', gear: ['shoes', 'jersey'], stats: { hpMax: 20, speed: 29, power: 15, cute: 12, bond: 50 } },
+        { name: 'アイドルモモ', pattern: 'mike', gear: ['shoes'], stats: { hpMax: 18, speed: 19, power: 16, cute: 29, bond: 80 } },
+        { name: 'タフなクロ', pattern: 'hachi', gear: ['wristband', 'shoes'], stats: { hpMax: 30, speed: 19, power: 19, cute: 10, bond: 60 } },
+        { name: '万能トラ吉', pattern: 'chatora', gear: ['wristband', 'shoes', 'jersey'], stats: { hpMax: 23, speed: 21, power: 19, cute: 17, bond: 60 } },
+        { name: 'クールなサバ', pattern: 'saba', gear: ['shoes', 'wristband'], stats: { hpMax: 22, speed: 25, power: 16, cute: 14, bond: 40 } },
+        { name: 'のんびりタマ', pattern: 'mike', gear: ['jersey'], stats: { hpMax: 26, speed: 14, power: 14, cute: 22, bond: 90 } },
       ],
     },
   };

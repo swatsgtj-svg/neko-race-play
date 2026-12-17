@@ -28,6 +28,7 @@
       bag: { protein: 0, drink: 0, karikari: 0 },
       buff: { protein: 0, karikari: false }, // protein はあと何回効くか
       petAt: null, // 最後に好きな場所をなでてもらった時間帯
+      pending: null, // お店に寄っている途中の行動（買い物が終わったら時間を進める）
       sickUntil: null,
       phase: 'train',
       sickCount: 0,
@@ -166,7 +167,7 @@
   }
 
   // 行動を実行する。rng は 0〜1 を返す関数。
-  function doAction(s, act, rng = Math.random) {
+  function doAction(s, act, rng = Math.random, opts = {}) {
     const b = B();
     const chk = canDo(s, act);
     if (!chk.ok) return { ok: false, why: chk.why };
@@ -233,8 +234,31 @@
       sick = 'dirty';
     }
 
-    const slotBefore = s.slot;
-    const dayBefore = s.day;
+    // お店に寄る行動（ショッピング、散歩でリサイクルショップ・激やば薬屋に着いたとき）は、
+    // お店の前にその時間帯の出来事（お金を拾う など）を起こし、買い物が終わってから時間を進める。
+    // こうすると、お店で見える所持金が「拾ったあと・朝のおこづかいの前」の正しい金額になる。
+    const shopTrip = act === 'shop' || !!(place && place.shop);
+    s.pending = { act, sick, slot: s.slot, day: s.day, bored };
+    const event = shopTrip ? rollEvent(s, rng) : null;
+    const res = { ok: true, act, before, mid, grown, notes, sick, bored, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
+    if (shopTrip && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
+    const fin = finishAction(s, rng, !shopTrip);
+    res.events = fin.events;
+    res.after = fin.after;
+    if (!shopTrip) res.event = fin.event;
+    return res;
+  }
+
+  // 行動のあとの時間を進める（病気・朝のおこづかい）。rollAfter のときは新しい時間帯の出来事も起こす。
+  // お店に寄った行動では、買い物のあとに画面側から呼ぶ。
+  function finishAction(s, rng = Math.random, rollAfter = false) {
+    const b = B();
+    const pd = s.pending;
+    if (!pd) return { events: [], event: null, after: snapshot(s), sick: null };
+    s.pending = null;
+    const sick = pd.sick;
+    const slotBefore = pd.slot;
+    const dayBefore = pd.day;
     const events = [];
     if (sick) {
       s.sickCount += 1;
@@ -243,18 +267,17 @@
       advanceTo(s, (d, i) => absHour(d, i) >= s.sickUntil, events);
       s.hp = Math.max(s.hp, Math.round(s.hpMax * b.SICK.recoverRate));
       s.sickUntil = null;
-    } else if (act === 'sleep' && b.SLOTS[s.slot].night) {
+    } else if (pd.act === 'sleep' && b.SLOTS[s.slot].night) {
       // 21時に寝たら朝までぐっすり
       advanceTo(s, (d, i) => d > dayBefore && i === 0, events);
     } else {
       advanceTo(s, (d, i) => d > dayBefore || i > slotBefore, events);
     }
-
     const after = snapshot(s);
-    s.history.push({ day: dayBefore, slot: slotBefore, act, sick: !!sick, bored });
+    s.history.push({ day: dayBefore, slot: slotBefore, act: pd.act, sick: !!sick, bored: pd.bored });
     // 新しい時間帯のランダムな出来事
-    const event = rollEvent(s, rng);
-    return { ok: true, act, before, mid, after, grown, notes, sick, bored, events, event, openShop: act === 'shop', place: place && { id: place.id, name: place.name, shop: place.shop || null } };
+    const event = rollAfter ? rollEvent(s, rng) : null;
+    return { events, event, after, sick };
   }
 
   // 条件を満たす枠まで時間を進める（朝のイベントも処理）
@@ -541,6 +564,6 @@
     return { place: rivalTimes.length + 1 - beaten, of: rivalTimes.length + 1 };
   }
 
-  NR.Game = { STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
+  NR.Game = { STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
   if (typeof module !== 'undefined') module.exports = NR;
 })();

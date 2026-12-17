@@ -27,6 +27,7 @@
       const s = JSON.parse(localStorage.getItem(SAVE_KEY));
       if (s && s.version === 2 && NR.PATTERNS[s.pattern]) {
         if (s.buff && typeof s.buff.protein === 'boolean') s.buff.protein = s.buff.protein ? 1 : 0; // 前の形式
+        if (s.pending) G.finishAction(s); // お店の途中で閉じたときは、買い物を終えたことにして時間を進める
         return s;
       } // 古い形式の保存は使わない
     } catch (_) {}
@@ -72,6 +73,7 @@
       st.buff = Object.assign({ protein: 0, karikari: false }, data.buff || {});
       if (st.buff.protein === true) st.buff.protein = 1; // 前の形式（true/false）
       st.history = [];
+      if (st.pending) G.finishAction(st);
       if (st.phase === 'done') st.phase = 'race';
       return { ok: true, state: st };
     } catch (_) {
@@ -510,7 +512,7 @@
     if (busy) return;
     const slotBefore = G.slotOf(state);
     const dayBefore = state.day;
-    const r = G.doAction(state, act);
+    const r = G.doAction(state, act, Math.random, { defer: true });
     if (!r.ok) { popAtCat(r.why); return; }
     busy = true;
     document.querySelectorAll('.act').forEach((b) => (b.disabled = true));
@@ -547,28 +549,37 @@
     const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : '';
     await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
 
-    if (r.openShop) await shopModal('shop');
-    if (place && place.shop === 'recycle') await shopModal('recycle');
-    if (place && place.shop === 'pharmacy') await pharmacyModal();
+    // お店に寄るときは、その時間帯の出来事（お金を拾う など）を先に見せてからお店へ
+    const showEvent = async (ev) => {
+      if (!ev) return;
+      renderTrain();
+      chime([659.25, 783.99]);
+      await modal('できごと', `<p>${esc(ev.text)}</p>`);
+    };
+    let fin = r;
+    if (r.shopTrip) {
+      await showEvent(r.event);
+      if (r.openShop) await shopModal('shop');
+      if (place && place.shop === 'recycle') await shopModal('recycle');
+      if (place && place.shop === 'pharmacy') await pharmacyModal();
+      fin = G.finishAction(state);
+      save();
+    }
     if (place) { world.showPlace(null); idlePose(); }
-    if (r.sick) {
+    if (fin.sick) {
       pose = 'sick';
       chime([392, 330, 262]);
-      const why = r.sick === 'tired' ? '体力が0になって倒れてしまった…' : '体がよごれていたせいか、病気になってしまった…';
+      const why = fin.sick === 'tired' ? '体力が0になって倒れてしまった…' : '体がよごれていたせいか、病気になってしまった…';
       const resume = state.phase === 'train' ? `${G.dayLabel(state)} ${G.slotOf(state).label}` : 'レースの日';
       await modal('病気で寝込んだ', `<p>${why}</p><p>半日ゆっくり休みます。<b>${esc(resume)}</b> から再開、体力は半分まで回復。</p>`, [{ label: 'お大事に', primary: true }]);
     }
-    for (const ev of r.events) {
+    for (const ev of fin.events) {
       if (ev.type === 'morning') {
         renderTrain();
         await modal(`${G.dayLabel({ day: ev.day })}の朝`, `<p>おはよう！今日もがんばろう。</p>${ev.pocket ? `<p>飼い主さんからおこづかい <b>${ev.pocket}円</b></p>` : ''}${ev.day === B.DAYS ? '<p><b>明日はいよいよレース本番！</b></p>' : ''}`);
       }
     }
-    if (r.event) {
-      renderTrain();
-      chime([659.25, 783.99]);
-      await modal('できごと', `<p>${esc(r.event.text)}</p>`);
-    }
+    if (!r.shopTrip) await showEvent(r.event);
     busy = false;
     save();
     if (state.phase !== 'train') return raceIntro();
@@ -942,6 +953,43 @@
     updateRaceHud();
   }
 
+  // ---------------------------------------------------------------- スコア
+  const S = NR.Score;
+  const PLAYER_KEY = 'neko_race_player_v1';
+  function getPlayer() { try { return localStorage.getItem(PLAYER_KEY) || ''; } catch (_) { return ''; } }
+  function setPlayer(v) { try { localStorage.setItem(PLAYER_KEY, v); } catch (_) {} }
+  async function sendScore(rec, isSent, setSent) {
+    const msg = $('send-msg');
+    if (isSent()) { msg.textContent = 'このスコアはもう送りました'; return; }
+    const name = S.cleanPlayer($('player-in').value);
+    if (!name) { msg.textContent = '名前を入れてください'; return; }
+    msg.textContent = '送っています…';
+    const r = await S.submit(rec, name);
+    if (r.ok) { setSent(true); setPlayer(name); msg.textContent = 'ランキングに送りました！タイトルの「きろく」で見られます'; chime(); }
+    else msg.textContent = r.why === 'net' ? 'つながりませんでした。少ししてからもう一度どうぞ' : '送れませんでした（' + r.why + '）';
+  }
+  function fmtDate(iso) { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()}`; }
+  function recordsModal() {
+    const list = S.readLocal();
+    const top = S.topOf(list, 10);
+    const localHtml = list.length
+      ? `<table class="ranking scores"><tr><th></th><th>スコア</th><th>ねこ</th><th>タイム</th><th>順位</th><th>日付</th></tr>${top.map((r, i) => `<tr><td>${i + 1}</td><td><b>${r.score.toLocaleString()}</b></td><td>${esc(r.name)}</td><td>${r.time.toFixed(2)}秒</td><td>${r.place}位</td><td>${fmtDate(r.at)}</td></tr>`).join('')}</table><p class="small muted">これまでのレース ${list.length}回</p>`
+      : '<p class="small muted">まだ記録がありません。レースを走ると、ここに残ります。</p>';
+    const online = S.onlineReady();
+    modal('きろく', `<h3 class="sec">この端末の記録</h3>${localHtml}${online ? '<h3 class="sec">みんなのランキング</h3><div id="online-rank"><p class="small muted">読みこみ中…</p></div>' : ''}<p class="small muted">スコア ＝ 順位の点 ＋ タイムの点（速いほど高い）</p>`, [{ label: 'とじる', primary: true }]);
+    if (online) {
+      S.fetchTop(20).then((r) => {
+        const box = $('online-rank');
+        if (!box) return;
+        if (!r.ok) { box.innerHTML = '<p class="small muted">ランキングを読みこめませんでした。</p>'; return; }
+        box.innerHTML = r.list.length
+          ? `<table class="ranking scores"><tr><th></th><th>スコア</th><th>名前</th><th>ねこ</th><th>タイム</th></tr>${r.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${Number(x.score).toLocaleString()}</b></td><td>${esc(x.player)}</td><td>${esc(x.cat_name)}</td><td>${(x.time_ms / 1000).toFixed(2)}秒</td></tr>`).join('')}</table>`
+          : '<p class="small muted">まだだれも送っていません。一番乗りをめざそう！</p>';
+      });
+    }
+  }
+  $('btn-records').onclick = () => { ctx(); recordsModal(); };
+
   async function showResult() {
     const { sim, rivals } = race;
     // まだ走っているライバルは最後まで計算
@@ -951,14 +999,27 @@
     const best = getBest();
     const newBest = !best || sim.t < best;
     if (newBest) setBest(sim.t);
+    state.raceTries = (state.raceTries || 0) + 1;
+    const rec = S.makeRecord({
+      name: state.name, pattern: state.pattern, time: sim.t, place, of: rows.length, tryNo: state.raceTries,
+      stats: { hpMax: state.hpMax, speed: Math.round(state.speed), power: Math.round(state.power), cute: Math.round(G.cuteOf(state)), clean: Math.round(state.clean), bond: Math.round(state.bond) },
+    });
+    const loc = S.addLocal(rec);
     state.phase = 'done';
-    state.lastRace = { time: sim.t, place };
+    state.lastRace = { time: sim.t, place, score: rec.score };
     save();
     const head = place === 1 ? '優勝！ねこレースチャンピオン！' : place <= 3 ? `${place}位！表彰台に立った！` : `${place}位。次はもっと鍛えよう`;
     const table = `<table class="ranking">${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}"><td>${i + 1}位</td><td>${esc(r.name)}</td><td>${r.time.toFixed(2)}秒</td></tr>`).join('')}</table>`;
+    const scoreLine = `<p class="score-line">スコア <b>${rec.score.toLocaleString()}</b> 点${loc.best ? ' <span class="tag">自己ベスト！</span>' : ''}<br><span class="small muted">この端末の記録で ${loc.rank}位（${loc.list.length}回中）</span></p>`;
+    const sendBox = S.onlineReady()
+      ? `<div class="send-box"><label class="lbl" for="player-in">みんなのランキングにのせる名前</label><div class="send-row"><input id="player-in" maxlength="12" autocomplete="off" value="${esc(getPlayer())}" /></div><p id="send-msg" class="small muted"></p></div>`
+      : '';
+    let sent = false;
+    const btns = [{ label: 'もう一度走る', value: 'again' }, { label: '新しく育てる', primary: true, value: 'new' }];
+    if (S.onlineReady()) btns.unshift({ label: 'ランキングに送る', keep: true, onClick: () => sendScore(rec, () => sent, (v) => (sent = v)) });
     const res = await modal(head,
-      `<div class="big-result">${sim.t.toFixed(2)}秒</div><p class="small muted">${newBest ? 'じぶん新記録！' : `じぶんの最高記録 ${best.toFixed(2)}秒`}</p>${table}`,
-      [{ label: 'もう一度走る', value: 'again' }, { label: '新しく育てる', primary: true, value: 'new' }]);
+      `<div class="big-result">${sim.t.toFixed(2)}秒</div>${scoreLine}<p class="small muted">${newBest ? 'じぶん新記録！' : `じぶんの最高記録 ${best.toFixed(2)}秒`}</p>${table}${sendBox}`,
+      btns);
     if (res === 'again') { state.phase = 'race'; save(); raceIntro(); }
     else { try { localStorage.removeItem(SAVE_KEY); } catch (_) {} goTitle(); }
   }
