@@ -5,14 +5,15 @@
   const NR = (window.NR = window.NR || {});
 
   NR.BAL = {
-    STAT_MAX: 40, // パラメータの上限（体力MAX・速さ・強さ・可愛さ・清潔感）
+    STAT_MAX: 40, // パラメータの上限（体力MAX・速さ・強さ・可愛さ）
+    CLEAN_MAX: 20, // 清潔感の上限
     // 能力が高いほど伸びにくい: 実際の上がり幅 = 上がり幅 × max(growthMin, 1 - 今の値 / growthDiv)
     growthDiv: 52,
     growthMin: 0.25,
     DAYS: 7, // 育成する日数
 
     // ゲーム開始時の値（柄ボーナスはこのあと足す）
-    START: { hpMax: 12, speed: 3, power: 3, cute: 3, clean: 12, money: 100, bond: 20 },
+    START: { hpMax: 12, speed: 3, power: 3, cute: 3, clean: 15, money: 100, bond: 20 },
 
     // 1日の行動枠（start / end は 0時からの時間。24 = 夜中0時）
     SLOTS: [
@@ -37,9 +38,12 @@
     SICK: {
       hours: 12, // 寝込む時間（半日）
       recoverRate: 0.5, // 治ったあとの体力（MAXに対する割合）
-      // 行動するたびに病気になる確率 = base × ((40 - 清潔感) / 40) ^ curve
+      // 清潔感が safeClean 未満: 行動するたびに病気になる確率 = base × ((20 - 清潔感) / 20) ^ curve（4で約4.3%、0で6%）
       base: 0.06,
       curve: 1.5,
+      // 清潔感が safeClean 以上: safeBase × (20 - 清潔感) / 15 （5で0.2%、1日7回動いても約1.4%、20で0）
+      safeClean: 5,
+      safeBase: 0.002,
     },
 
     // 行動。hp はマイナスが消費。rate は体力MAXに対する回復割合。
@@ -51,7 +55,7 @@
       climb: { name: '登る', desc: '速さ大', hp: -8, gain: { speed: 3, clean: -1 } },
       shop: { name: 'ショッピング', desc: 'お買い物', hp: -2 }, // お店が開く。能力は上がらない
       fight: { name: '格闘', desc: '強さ大', hp: -8, gain: { power: 3, clean: -1 } },
-      job: { name: '猫カフェでバイト', desc: 'お金', hp: -4, moneyBase: 60, moneyPerCute: 3 },
+      job: { name: '猫カフェでバイト', desc: 'お金', hp: -4, moneyBase: 120, moneyPerCute: 6, streakMoney: 30, tipChance: 0.15, tip: 40 },
     },
     ACTION_ORDER: ['sleep', 'eat', 'walk', 'clean', 'climb', 'shop', 'fight', 'job'],
 
@@ -88,7 +92,7 @@
       places: [
         { id: 'river', name: '川', w: 1, gain: { clean: -1 }, hp: 1 },
         { id: 'park', name: '公園', w: 1, gain: { speed: 1 } },
-        { id: 'mountain', name: '山', w: 1, gain: { hpMax: 1, power: 1 }, hp: -2 },
+        { id: 'mountain', name: '山', w: 1, gain: { hpMax: 1, power: 2 }, hp: -2 }, // 体力を多く使うぶん、上がる量も多い
       ],
       rare: [
         { id: 'recycle', name: 'リサイクルショップ', chance: 0.08, shop: 'recycle' }, // お店の品が半額
@@ -109,19 +113,19 @@
 
     // 時間帯ごとのランダムな出来事（新しい時間帯になったときに起きるかも）
     // 悪夢: 夜（21時〜）や深夜に寝たとき、この確率でうなされて体力があまり回復しない
-    NIGHTMARE: { chance: 0.18, fromDay: 2, hpMult: 0.35 },
+    NIGHTMARE: { chance: 0.05, fromDay: 2, hpMult: 0.35 },
 
     // ケンカ: 散歩中（お店以外の行き先）に、この確率で野良猫にケンカを売られる。猫パンチをよけるミニゲームになる
     BRAWL: {
-      chance: 0.16,
+      chance: 0.08,
       fromDay: 2,
       punches: 14, // よけきれば勝ち
       lives: 3, // この回数当たると負け
-      windowStart: 0.78, // パンチが来るまでの秒数（最初）
-      windowEnd: 0.4, // パンチが来るまでの秒数（最後）
+      windowStart: 0.85, // パンチが来るまでの秒数（最初）
+      windowEnd: 0.45, // パンチが来るまでの秒数（最後）
       speedBonus: 0.004, // 速さ1につき、見切りやすさ +0.4%
       gap: 0.35, // パンチとパンチのあいだ（秒）
-      win: { power: 1, bond: 0 }, // 勝つと強さが少し上がる
+      win: { power: 1, bond: 0, money: 500 }, // 勝つと強さが少し上がり、お金ももらえる
       lose: { hp: -6, hours: 6 }, // 負けると怪我をして6時間休む
       autoWinRate: 0.25, // 画面なしの自動プレイで勝つ確率
       foes: ['ドラ', 'ブチ', 'ギン', 'キズ丸', 'ノラ吉'],

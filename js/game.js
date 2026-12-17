@@ -47,6 +47,7 @@
     for (const k in s.wear || {}) { const it = s.wear[k] && B().ITEMS[s.wear[k]]; if (it) c += it.cute; }
     return c;
   }
+  const maxOf = (k) => (k === 'clean' ? B().CLEAN_MAX || B().STAT_MAX : B().STAT_MAX);
   const cuteOf = (s) => clamp(s.cute + wearCute(s), 0, B().STAT_MAX);
   // レースに出す能力（服の可愛さこみ）
   // 道具のレース本番での効果（倍率をかけ合わせる）
@@ -115,7 +116,7 @@
         let main = null;
         for (const k in out.gain) if (out.gain[k] > 0 && (!main || out.gain[k] > out.gain[main])) main = k;
         if (main) out.gain[main] += bonus;
-        if (act === 'job') out.money += bonus * 15;
+        if (act === 'job') out.money += bonus * (a.streakMoney || 15);
         out.streak = n;
         out.streakBonus = bonus;
       }
@@ -156,14 +157,18 @@
       if (k === 'hp') s.hp = clamp(s.hp + v, 1, s.hpMax);
       else if (k === 'money') s.money += v;
       else if (k === 'bond') s.bond = clamp(s.bond + v, 0, 100);
-      else s[k] = clamp(s[k] + v, 0, b.STAT_MAX);
+      else s[k] = clamp(s[k] + v, 0, maxOf(k));
     }
     return { id: ev.id, text: ev.text, before, after: snapshot(s) };
   }
 
   function sickChance(s) {
     const c = B().SICK;
-    const dirt = (B().STAT_MAX - s.clean) / B().STAT_MAX;
+    const max = maxOf('clean');
+    if (c.safeClean != null && s.clean >= c.safeClean) {
+      return c.safeBase * clamp((max - s.clean) / (max - c.safeClean), 0, 1);
+    }
+    const dirt = (max - s.clean) / max;
     return c.base * Math.pow(clamp(dirt, 0, 1), c.curve);
   }
 
@@ -228,7 +233,7 @@
     const grown = {};
     for (const k in p.gain) {
       const g = p.gain[k] > 0 ? p.gain[k] * growthMult(s[k]) : p.gain[k];
-      const nv = clamp(s[k] + g, 0, b.STAT_MAX);
+      const nv = clamp(s[k] + g, 0, maxOf(k));
       grown[k] = nv - s[k];
       s[k] = nv;
     }
@@ -241,7 +246,7 @@
 
     // ちょっとしたハプニング
     if (act === 'climb' && rng() < 0.1) { s.hp -= 2; notes.push('足をすべらせて、ちょっと痛かった…'); }
-    if (act === 'job' && rng() < 0.15) { s.money += 20; s.bond = clamp(s.bond + 2, 0, 100); notes.push('常連さんからチップをもらった！'); }
+    if (act === 'job' && rng() < (b.ACTIONS.job.tipChance || 0.15)) { s.money += b.ACTIONS.job.tip || 20; s.bond = clamp(s.bond + 2, 0, 100); notes.push('常連さんからチップをもらった！'); }
 
     let sick = null;
     const mid = snapshot(s); // 行動そのものの結果（時間を進める前）
@@ -313,7 +318,8 @@
     if (win) {
       for (const k in br.win) {
         if (k === 'bond') s.bond = clamp(s.bond + br.win[k], 0, 100);
-        else s[k] = clamp(s[k] + br.win[k], 0, b.STAT_MAX);
+        else if (k === 'money') s.money += br.win[k];
+        else s[k] = clamp(s[k] + br.win[k], 0, maxOf(k));
       }
     } else {
       s.hp = clamp(s.hp + br.lose.hp, 0, s.hpMax);
@@ -360,7 +366,7 @@
   function morning(s) {
     const b = B();
     const loss = s.gear.roller ? 0 : b.MORNING.cleanLoss; // コロコロがあれば下がらない
-    s.clean = clamp(s.clean - loss, 0, b.STAT_MAX);
+    s.clean = clamp(s.clean - loss, 0, maxOf('clean'));
     const pocket = Math.floor(s.bond * b.MORNING.pocketPerBond);
     s.money += pocket;
     return { type: 'morning', day: s.day, cleanLoss: loss, pocket };
@@ -406,7 +412,7 @@
     s.money -= it.price;
     const before = snapshot(s);
     for (const k in it.eff) {
-      s[k] = clamp(s[k] + it.eff[k], 0, b.STAT_MAX);
+      s[k] = clamp(s[k] + it.eff[k], 0, maxOf(k));
       if (k === 'hpMax') s.hp = Math.min(s.hp + it.eff[k], s.hpMax);
     }
     return { ok: true, before, after: snapshot(s) };
@@ -626,6 +632,6 @@
     return { place: rivalTimes.length + 1 - beaten, of: rivalTimes.length + 1 };
   }
 
-  NR.Game = { STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
+  NR.Game = { maxOf, STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
   if (typeof module !== 'undefined') module.exports = NR;
 })();

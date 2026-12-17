@@ -27,6 +27,7 @@
       const s = JSON.parse(localStorage.getItem(SAVE_KEY));
       if (s && s.version === 2 && NR.PATTERNS[s.pattern]) {
         if (s.buff && typeof s.buff.protein === 'boolean') s.buff.protein = s.buff.protein ? 1 : 0; // 前の形式
+        if (s.clean > G.maxOf('clean')) s.clean = G.maxOf('clean'); // 清潔感の上限が40だったころの保存
         if (s.pending) G.finishAction(s); // お店の途中で閉じたときは、買い物を終えたことにして時間を進める
         return s;
       } // 古い形式の保存は使わない
@@ -73,6 +74,7 @@
       st.buff = Object.assign({ protein: 0, karikari: false }, data.buff || {});
       if (st.buff.protein === true) st.buff.protein = 1; // 前の形式（true/false）
       st.history = [];
+      if (st.clean > G.maxOf('clean')) st.clean = G.maxOf('clean');
       if (st.pending) G.finishAction(st);
       if (st.phase === 'done') st.phase = 'race';
       return { ok: true, state: st };
@@ -344,8 +346,20 @@
     meow(true);
   });
 
+  // 前に遊んだ名前と柄を覚えておき、もう一回遊ぶときやページを開き直したときに入れておく
+  const LAST_KEY = 'neko_race_last_v1';
+  function getLast() { try { return JSON.parse(localStorage.getItem(LAST_KEY)) || null; } catch (_) { return null; } }
+  function setLast(name, pattern) { try { localStorage.setItem(LAST_KEY, JSON.stringify({ name, pattern })); } catch (_) {} }
+  function fillLast() {
+    const last = getLast();
+    if (!last) return;
+    if (typeof last.name === 'string' && last.name.trim()) $('name').value = last.name.slice(0, 10);
+    if (last.pattern && NR.PATTERNS[last.pattern]) titlePattern = last.pattern;
+  }
+
   function goTitle() {
     state = null;
+    fillLast();
     show('title');
     world.setMode('home');
     world.setTime(1);
@@ -363,6 +377,7 @@
     ctx();
     const name = $('name').value.trim() || 'ねこ';
     state = G.newGame(name, titlePattern);
+    setLast(state.name, state.pattern);
     save();
     startTrain();
     await modal(`${state.name}の7日間がはじまる`,
@@ -382,6 +397,7 @@
     state = load();
     if (!state) return goTitle();
     titlePattern = state.pattern;
+    setLast(state.name, state.pattern);
     if (state.phase === 'train') startTrain();
     else raceIntro();
   };
@@ -405,6 +421,7 @@
       $('modal').hidden = true;
       state = r.state;
       titlePattern = state.pattern;
+      setLast(state.name, state.pattern);
       save();
       chime();
       if (state.phase === 'train') startTrain();
@@ -469,7 +486,7 @@
     $('hp-bar').style.width = `${(s.hp / s.hpMax) * 100}%`;
     $('hp-bar').style.background = s.hp < s.hpMax * 0.25 ? '#d9534f' : s.hp < s.hpMax * 0.5 ? '#e0a400' : '';
     $('hp-val').textContent = `${Math.floor(s.hp)} / ${Math.floor(s.hpMax)}`;
-    const rows = [['hpMax', s.hpMax, B.STAT_MAX], ['speed', s.speed, B.STAT_MAX], ['power', s.power, B.STAT_MAX], ['cute', G.cuteOf(s), B.STAT_MAX], ['clean', s.clean, B.STAT_MAX], ['bond', s.bond, 100]];
+    const rows = [['hpMax', s.hpMax, B.STAT_MAX], ['speed', s.speed, B.STAT_MAX], ['power', s.power, B.STAT_MAX], ['cute', G.cuteOf(s), B.STAT_MAX], ['clean', s.clean, B.CLEAN_MAX || B.STAT_MAX], ['bond', s.bond, 100]];
     $('stats').innerHTML = rows.map(([k, v, mx]) => `<div class="stat"><span class="n">${G.STAT_LABEL[k]}</span><span class="val">${Math.floor(v)}</span><span class="mini"><i style="width:${(v / mx) * 100}%;background:${STAT_COLOR[k]}"></i></span></div>`).join('');
     $('actions').innerHTML = B.ACTION_ORDER.map((a) => {
       const c = G.canDo(s, a);
@@ -614,6 +631,7 @@
     b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit');
     if (brawlDodge) brawlDodge(Number(b.dataset.dir));
   }));
+  const G_BRAWL_MONEY = () => (NR.BAL.BRAWL.win && NR.BAL.BRAWL.win.money) || 0;
   async function brawlFlow(foeName) {
     SFX.growl();
     await modal('ケンカを売られた！', `<p>のら猫の<b>${esc(foeName)}</b>が「ここはオレのなわばりだ！」と、とびかかってきた！</p><ul class="notes"><li>上下左右から猫パンチが来る</li><li>パンチと<b>反対の方向</b>のボタンでよける（左から来たら ▶）</li><li>${B.BRAWL.punches}発よけきれば勝ち。${B.BRAWL.lives}発当たると負けて、けがで休むことに</li></ul>`, [{ label: 'かかってこい！', primary: true }]);
@@ -623,7 +641,7 @@
     if (win) {
       chime();
       SFX.trill();
-      await modal('ケンカに勝った！', `<p>${esc(foeName)}は「おぼえてろよ〜」と逃げていった。ちょっと強くなった気がする！</p>`, [{ label: 'やった！', primary: true }]);
+      await modal('ケンカに勝った！', `<p>${esc(foeName)}は「おぼえてろよ〜」と逃げていった。ちょっと強くなった気がする！</p>${G_BRAWL_MONEY() ? `<p>ごほうびに <b>${G_BRAWL_MONEY()}円</b> もらった！</p>` : ''}`, [{ label: 'やった！', primary: true }]);
     } else {
       SFX.hiss(0.5);
       await modal('ケンカに負けた…', `<p>${esc(foeName)}のパンチをよけきれなかった…。</p>`, [{ label: 'くやしい', primary: true }]);
@@ -1096,7 +1114,7 @@
   function setPlayer(v) { try { localStorage.setItem(PLAYER_KEY, v); } catch (_) {} }
   async function sendScore(rec, isSent, setSent) {
     const msg = $('send-msg');
-    if (isSent()) { msg.textContent = 'このスコアはもう送りました'; return; }
+    if (isSent()) { msg.textContent = 'このタイムはもう送りました'; return; }
     const name = S.cleanPlayer($('player-in').value);
     if (!name) { msg.textContent = '名前を入れてください'; return; }
     msg.textContent = '送っています…';
@@ -1109,17 +1127,17 @@
     const list = S.readLocal();
     const top = S.topOf(list, 10);
     const localHtml = list.length
-      ? `<table class="ranking scores"><tr><th></th><th>スコア</th><th>ねこ</th><th>タイム</th><th>順位</th><th>日付</th></tr>${top.map((r, i) => `<tr><td>${i + 1}</td><td><b>${r.score.toLocaleString()}</b></td><td>${esc(r.name)}</td><td>${r.time.toFixed(2)}秒</td><td>${r.place}位</td><td>${fmtDate(r.at)}</td></tr>`).join('')}</table><p class="small muted">これまでのレース ${list.length}回</p>`
+      ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>ねこ</th><th>日付</th></tr>${top.map((r, i) => `<tr><td>${i + 1}</td><td><b>${r.time.toFixed(2)}秒</b></td><td>${esc(r.name)}</td><td>${fmtDate(r.at)}</td></tr>`).join('')}</table><p class="small muted">これまでのレース ${list.length}回</p>`
       : '<p class="small muted">まだ記録がありません。レースを走ると、ここに残ります。</p>';
     const online = S.onlineReady();
-    modal('きろく', `<h3 class="sec">この端末の記録</h3>${localHtml}${online ? '<h3 class="sec">みんなのランキング</h3><div id="online-rank"><p class="small muted">読みこみ中…</p></div>' : ''}<p class="small muted">スコア ＝ 順位の点 ＋ タイムの点（速いほど高い）</p>`, [{ label: 'とじる', primary: true }]);
+    modal('きろく', `<h3 class="sec">この端末の記録</h3>${localHtml}${online ? '<h3 class="sec">みんなのランキング</h3><div id="online-rank"><p class="small muted">読みこみ中…</p></div>' : ''}<p class="small muted">レースのタイムが速い順にならびます</p>`, [{ label: 'とじる', primary: true }]);
     if (online) {
       S.fetchTop(20).then((r) => {
         const box = $('online-rank');
         if (!box) return;
         if (!r.ok) { box.innerHTML = '<p class="small muted">ランキングを読みこめませんでした。</p>'; return; }
         box.innerHTML = r.list.length
-          ? `<table class="ranking scores"><tr><th></th><th>スコア</th><th>名前</th><th>ねこ</th><th>タイム</th></tr>${r.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${Number(x.score).toLocaleString()}</b></td><td>${esc(x.player)}</td><td>${esc(x.cat_name)}</td><td>${(x.time_ms / 1000).toFixed(2)}秒</td></tr>`).join('')}</table>`
+          ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>名前</th><th>ねこ</th></tr>${r.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${(x.time_ms / 1000).toFixed(2)}秒</b></td><td>${esc(x.player)}</td><td>${esc(x.cat_name)}</td></tr>`).join('')}</table>`
           : '<p class="small muted">まだだれも送っていません。一番乗りをめざそう！</p>';
       });
     }
@@ -1146,7 +1164,7 @@
     save();
     const head = place === 1 ? '優勝！ねこレースチャンピオン！' : place <= 3 ? `${place}位！表彰台に立った！` : `${place}位。次はもっと鍛えよう`;
     const table = `<table class="ranking">${rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}"><td>${i + 1}位</td><td>${esc(r.name)}</td><td>${r.time.toFixed(2)}秒</td></tr>`).join('')}</table>`;
-    const scoreLine = `<p class="score-line">スコア <b>${rec.score.toLocaleString()}</b> 点${loc.best ? ' <span class="tag">自己ベスト！</span>' : ''}<br><span class="small muted">この端末の記録で ${loc.rank}位（${loc.list.length}回中）</span></p>`;
+    const scoreLine = `<p class="score-line">この端末の記録で <b>${loc.rank}位</b>（${loc.list.length}回中）${loc.best ? ' <span class="tag">自己ベスト！</span>' : ''}</p>`;
     const sendBox = S.onlineReady()
       ? `<div class="send-box"><label class="lbl" for="player-in">みんなのランキングにのせる名前</label><div class="send-row"><input id="player-in" maxlength="12" autocomplete="off" value="${esc(getPlayer())}" /></div><p id="send-msg" class="small muted"></p></div>`
       : '';

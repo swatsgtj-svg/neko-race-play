@@ -7,7 +7,8 @@
   const KEEP = 50; // この端末に残す記録の数
   const PLACE_POINT = [3000, 2000, 1500, 1000, 700, 500, 300, 0];
 
-  // スコア = 順位点 + タイム点（60秒より速いほど1秒につき100点）
+  // ランキングはタイムだけで競う（速いほど上）。
+  // score は以前の形式との互換のために計算して保存だけしておく（画面には出さない）。
   function scoreOf(time, place) {
     const p = PLACE_POINT[Math.max(0, Math.min(PLACE_POINT.length - 1, place - 1))];
     const t = Math.max(0, Math.round((60 - time) * 100));
@@ -37,10 +38,10 @@
     } catch (_) {}
     return [];
   }
-  // 記録を足して、{ list, rank（スコア順で何番目か）, best（自己ベスト更新か）} を返す
+  // 記録を足して、{ list, rank（タイム順で何番目か）, best（自己ベスト更新か）} を返す
   function addLocal(rec) {
     const list = readLocal();
-    const prevBest = list.reduce((m, r) => Math.max(m, r.score), 0);
+    const prevBest = list.reduce((m, r) => Math.min(m, r.time), Infinity);
     list.push(rec);
     // 古いものから消す。ただし上位10件は残す
     while (list.length > KEEP) {
@@ -50,10 +51,10 @@
     }
     try { localStorage.setItem(LOCAL_KEY, JSON.stringify({ v: 1, list })); } catch (_) {}
     const rank = topOf(list, list.length).indexOf(rec) + 1;
-    return { list, rank, best: rec.score > prevBest };
+    return { list, rank, best: rec.time < prevBest };
   }
   function topOf(list, n) {
-    return list.slice().sort((a, b) => b.score - a.score || a.time - b.time).slice(0, n);
+    return list.slice().sort((a, b) => a.time - b.time || String(a.at).localeCompare(String(b.at))).slice(0, n);
   }
 
   // ---------------------------------------------------------------- みんなのランキング（Supabase）
@@ -75,7 +76,7 @@
   async function fetchTop(n = 20) {
     if (!onlineReady()) return { ok: false, why: 'off' };
     try {
-      const r = await fetch(`${base()}?select=player,cat_name,pattern,score,time_ms,place,created_at&order=score.desc,time_ms.asc&limit=${n}`, { headers: headers() });
+      const r = await fetch(`${base()}?select=player,cat_name,pattern,score,time_ms,place,created_at&order=time_ms.asc,created_at.asc&limit=${n}`, { headers: headers() });
       if (!r.ok) return { ok: false, why: 'http ' + r.status };
       return { ok: true, list: await r.json() };
     } catch (e) {
