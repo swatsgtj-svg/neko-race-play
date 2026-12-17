@@ -29,6 +29,7 @@
       buff: { protein: 0, karikari: false }, // protein はあと何回効くか
       petAt: null, // 最後に好きな場所をなでてもらった時間帯
       pending: null, // お店に寄っている途中の行動（買い物が終わったら時間を進める）
+      injuryCount: 0,
       sickUntil: null,
       phase: 'train',
       sickCount: 0,
@@ -206,6 +207,24 @@
       s.streak = { act: null, n: 0 };
     }
 
+    // 悪夢（夜・深夜に寝たとき）
+    let nightmare = false;
+    if (act === 'sleep') {
+      const nm = b.NIGHTMARE, sl = slotOf(s);
+      if ((sl.night || sl.sleepOnly) && s.day >= nm.fromDay && rng() < nm.chance) {
+        nightmare = true;
+        p.hp = Math.round(p.hp * nm.hpMult);
+        notes.push('こわい夢を見て、何度も目がさめてしまった…あまり休めなかった');
+      }
+    }
+
+    // ケンカを売られる（散歩でお店以外の行き先のとき）
+    let brawl = null;
+    if (act === 'walk' && place && !place.shop && s.day >= b.BRAWL.fromDay && rng() < b.BRAWL.chance) {
+      const f = b.BRAWL.foes;
+      brawl = { foe: f[Math.floor(rng() * f.length)] };
+    }
+
     const grown = {};
     for (const k in p.gain) {
       const g = p.gain[k] > 0 ? p.gain[k] * growthMult(s[k]) : p.gain[k];
@@ -237,11 +256,14 @@
     // お店に寄る行動（ショッピング、散歩でリサイクルショップ・激やば薬屋に着いたとき）は、
     // お店の前にその時間帯の出来事（お金を拾う など）を起こし、買い物が終わってから時間を進める。
     // こうすると、お店で見える所持金が「拾ったあと・朝のおこづかいの前」の正しい金額になる。
+    // ケンカのときも、勝ち負けが決まるまで時間を進めない
     const shopTrip = act === 'shop' || !!(place && place.shop);
-    s.pending = { act, sick, slot: s.slot, day: s.day, bored };
+    const stop = shopTrip || !!brawl;
+    s.pending = { act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null };
     const event = shopTrip ? rollEvent(s, rng) : null;
-    const res = { ok: true, act, before, mid, grown, notes, sick, bored, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
-    if (shopTrip && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
+    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
+    if (stop && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
+    if (brawl) res.brawlResult = resolveBrawl(s, rng() < b.BRAWL.autoWinRate);
     const fin = finishAction(s, rng, !shopTrip);
     res.events = fin.events;
     res.after = fin.after;
@@ -255,17 +277,19 @@
     const b = B();
     const pd = s.pending;
     if (!pd) return { events: [], event: null, after: snapshot(s), sick: null };
+    if (pd.brawl) resolveBrawl(s, false); // ケンカの途中でやめたときは負け
     s.pending = null;
     const sick = pd.sick;
     const slotBefore = pd.slot;
     const dayBefore = pd.day;
     const events = [];
-    if (sick) {
-      s.sickCount += 1;
+    if (sick || pd.injured) {
+      if (sick) s.sickCount += 1;
       const endAbs = (s.day - 1) * 24 + b.SLOTS[s.slot].end;
-      s.sickUntil = endAbs + b.SICK.hours;
+      s.sickUntil = endAbs + (sick ? b.SICK.hours : b.BRAWL.lose.hours);
       advanceTo(s, (d, i) => absHour(d, i) >= s.sickUntil, events);
-      s.hp = Math.max(s.hp, Math.round(s.hpMax * b.SICK.recoverRate));
+      if (sick) s.hp = Math.max(s.hp, Math.round(s.hpMax * b.SICK.recoverRate));
+      else s.hp = Math.max(s.hp, 1);
       s.sickUntil = null;
     } else if (pd.act === 'sleep' && b.SLOTS[s.slot].night) {
       // 21時に寝たら朝までぐっすり
@@ -277,8 +301,46 @@
     s.history.push({ day: dayBefore, slot: slotBefore, act: pd.act, sick: !!sick, bored: pd.bored });
     // 新しい時間帯のランダムな出来事
     const event = rollAfter ? rollEvent(s, rng) : null;
-    return { events, event, after, sick };
+    return { events, event, after, sick, injured: !!pd.injured };
   }
+
+  // ケンカの結果を反映する（勝ち: 強さが少し上がる / 負け: 怪我をして休む）
+  function resolveBrawl(s, win) {
+    const b = B(), br = b.BRAWL;
+    const pd = s.pending;
+    if (!pd || !pd.brawl) return null;
+    const before = snapshot(s);
+    if (win) {
+      for (const k in br.win) {
+        if (k === 'bond') s.bond = clamp(s.bond + br.win[k], 0, 100);
+        else s[k] = clamp(s[k] + br.win[k], 0, b.STAT_MAX);
+      }
+    } else {
+      s.hp = clamp(s.hp + br.lose.hp, 0, s.hpMax);
+      if (!pd.sick) pd.injured = true;
+      s.injuryCount = (s.injuryCount || 0) + 1;
+    }
+    const foe = pd.brawl;
+    pd.brawl = null;
+    return { win, foe, before, after: snapshot(s) };
+  }
+
+  // ケンカの猫パンチ（ミニゲームの中身）。dirs: 0上 1右 2下 3左。よけるのはパンチと反対の方向
+  function brawlPlan(s, rng = Math.random) {
+    const br = B().BRAWL;
+    const bonus = 1 + (s.speed || 0) * br.speedBonus;
+    const list = [];
+    let last = -1;
+    for (let i = 0; i < br.punches; i++) {
+      let d = Math.floor(rng() * 4);
+      if (d === last && rng() < 0.5) d = (d + 1 + Math.floor(rng() * 3)) % 4; // 同じ方向が続きすぎないように
+      last = d;
+      const k = br.punches > 1 ? i / (br.punches - 1) : 1;
+      list.push({ dir: d, window: (br.windowStart + (br.windowEnd - br.windowStart) * k) * bonus });
+    }
+    return { punches: list, lives: br.lives, gap: br.gap };
+  }
+  const dodgeOf = (dir) => (dir + 2) % 4;
 
   // 条件を満たす枠まで時間を進める（朝のイベントも処理）
   function advanceTo(s, done, events) {
@@ -564,6 +626,6 @@
     return { place: rivalTimes.length + 1 - beaten, of: rivalTimes.length + 1 };
   }
 
-  NR.Game = { STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
+  NR.Game = { STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
   if (typeof module !== 'undefined') module.exports = NR;
 })();

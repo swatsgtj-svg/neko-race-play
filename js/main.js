@@ -179,6 +179,16 @@
       n.connect(hp); hp.connect(bp); bp.connect(g); g.connect(c.destination);
       n.start(now); n.stop(now + len + 0.05);
     },
+    // パンチをよける「シュッ」
+    swish: () => {
+      const c = ctx(); if (!c) return;
+      const now = c.currentTime, n = noise(c), bp = c.createBiquadFilter(), g = c.createGain();
+      bp.type = 'bandpass'; bp.Q.value = 1.2;
+      bp.frequency.setValueAtTime(900, now); bp.frequency.exponentialRampToValueAtTime(3200, now + 0.16);
+      g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.25, now + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+      n.connect(bp); bp.connect(g); g.connect(c.destination);
+      n.start(now); n.stop(now + 0.2);
+    },
     // 低い「ウ〜」
     growl: () => {
       const c = ctx(); if (!c) return;
@@ -304,13 +314,13 @@
   }
   function idlePose() {
     pose = 'stand';
-    poseOpts = { bipedal: state && state.power >= 20 };
+    poseOpts = { bipedal: state && state.power >= 26 };
   }
 
   // ---------------------------------------------------------------- 画面切り替え
   function show(name) {
     screen = name;
-    ['title', 'train', 'race'].forEach((s) => ($(s).hidden = s !== name));
+    ['title', 'train', 'race', 'brawl'].forEach((s) => ($(s).hidden = s !== name));
   }
 
   // ---------------------------------------------------------------- タイトル
@@ -459,7 +469,7 @@
     $('hp-bar').style.width = `${(s.hp / s.hpMax) * 100}%`;
     $('hp-bar').style.background = s.hp < s.hpMax * 0.25 ? '#d9534f' : s.hp < s.hpMax * 0.5 ? '#e0a400' : '';
     $('hp-val').textContent = `${Math.floor(s.hp)} / ${Math.floor(s.hpMax)}`;
-    const rows = [['hpMax', s.hpMax, 30], ['speed', s.speed, 30], ['power', s.power, 30], ['cute', G.cuteOf(s), 30], ['clean', s.clean, 30], ['bond', s.bond, 100]];
+    const rows = [['hpMax', s.hpMax, B.STAT_MAX], ['speed', s.speed, B.STAT_MAX], ['power', s.power, B.STAT_MAX], ['cute', G.cuteOf(s), B.STAT_MAX], ['clean', s.clean, B.STAT_MAX], ['bond', s.bond, 100]];
     $('stats').innerHTML = rows.map(([k, v, mx]) => `<div class="stat"><span class="n">${G.STAT_LABEL[k]}</span><span class="val">${Math.floor(v)}</span><span class="mini"><i style="width:${(v / mx) * 100}%;background:${STAT_COLOR[k]}"></i></span></div>`).join('');
     $('actions').innerHTML = B.ACTION_ORDER.map((a) => {
       const c = G.canDo(s, a);
@@ -544,7 +554,7 @@
 
     // 結果
     const notes = r.notes.length ? `<ul class="notes">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
-    const label = act === 'sleep' && slotBefore.sleepOnly ? 'おやすみなさい' : place ? `${ACT_DONE[act]}（${place.name}）` : ACT_DONE[act];
+    const label = r.nightmare ? '悪夢を見た…' : act === 'sleep' && slotBefore.sleepOnly ? 'おやすみなさい' : place ? `${ACT_DONE[act]}（${place.name}）` : ACT_DONE[act];
     const fl = place ? WALK_FLAVOR[place.id] : ACT_FLAVOR[act];
     const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : '';
     await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
@@ -564,6 +574,8 @@
       if (place && place.shop === 'pharmacy') await pharmacyModal();
       fin = G.finishAction(state);
       save();
+    } else if (r.brawl) {
+      fin = await brawlFlow(r.brawl.foe);
     }
     if (place) { world.showPlace(null); idlePose(); }
     if (fin.sick) {
@@ -579,6 +591,11 @@
         await modal(`${G.dayLabel({ day: ev.day })}の朝`, `<p>おはよう！今日もがんばろう。</p>${ev.pocket ? `<p>飼い主さんからおこづかい <b>${ev.pocket}円</b></p>` : ''}${ev.day === B.DAYS ? '<p><b>明日はいよいよレース本番！</b></p>' : ''}`);
       }
     }
+    if (fin.injured) {
+      pose = 'sick';
+      const resume = state.phase === 'train' ? `${G.dayLabel(state)} ${G.slotOf(state).label}` : 'レースの日';
+      await modal('けがで休んだ', `<p>ケンカで足をくじいてしまった…。手当てをして休みます。</p><p><b>${esc(resume)}</b> から再開。</p>`, [{ label: 'いたた…', primary: true }]);
+    }
     if (!r.shopTrip) await showEvent(r.event);
     busy = false;
     save();
@@ -587,6 +604,125 @@
     if (state.day !== dayBefore) chime();
   }
   let climbAnim = null;
+
+  // ---------------------------------------------------------------- ケンカ（猫パンチをよける）
+  const FOE_PATTERNS = ['chatora', 'saba', 'hachi', 'mike'];
+  let foe = null;
+  let brawlDodge = null;
+  document.querySelectorAll('#brawl .dir').forEach((b) => b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit');
+    if (brawlDodge) brawlDodge(Number(b.dataset.dir));
+  }));
+  async function brawlFlow(foeName) {
+    SFX.growl();
+    await modal('ケンカを売られた！', `<p>のら猫の<b>${esc(foeName)}</b>が「ここはオレのなわばりだ！」と、とびかかってきた！</p><ul class="notes"><li>上下左右から猫パンチが来る</li><li>パンチと<b>反対の方向</b>のボタンでよける（左から来たら ▶）</li><li>${B.BRAWL.punches}発よけきれば勝ち。${B.BRAWL.lives}発当たると負けて、けがで休むことに</li></ul>`, [{ label: 'かかってこい！', primary: true }]);
+    const win = await brawlGame(foeName);
+    const res = G.resolveBrawl(state, win);
+    save();
+    if (win) {
+      chime();
+      SFX.trill();
+      await modal('ケンカに勝った！', `<p>${esc(foeName)}は「おぼえてろよ〜」と逃げていった。ちょっと強くなった気がする！</p>`, [{ label: 'やった！', primary: true }]);
+    } else {
+      SFX.hiss(0.5);
+      await modal('ケンカに負けた…', `<p>${esc(foeName)}のパンチをよけきれなかった…。</p>`, [{ label: 'くやしい', primary: true }]);
+    }
+    const fin = G.finishAction(state);
+    save();
+    return fin;
+  }
+  function brawlGame(foeName) {
+    return new Promise((resolve) => {
+      const plan = G.brawlPlan(state);
+      let lives = plan.lives, i = 0, dodged = 0, cur = null, timer = null, done = false;
+      show('brawl');
+      // 3Dの相手猫
+      foe = NR.createCat(FOE_PATTERNS[Math.floor(Math.random() * FOE_PATTERNS.length)], { shadows: false });
+      foe.root.position.set(1.15, 0, 0.2);
+      foe.root.rotation.y = -Math.PI / 2;
+      world.scene.add(foe.root);
+      pose = 'fight';
+      $('b-title').textContent = `VS ${foeName}`;
+      const paw = $('b-paw'), me = $('b-me'), msg = $('b-msg');
+      const dirs = [...document.querySelectorAll('#brawl .dir')];
+      const hud = () => { $('b-lives').textContent = '♥'.repeat(lives) + '♡'.repeat(plan.lives - lives); $('b-count').textContent = `よけた ${dodged} / ${plan.punches.length}`; };
+      const OFF = [[0, -46], [46, 0], [0, 46], [-46, 0]];
+      function finish(win) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        dirs.forEach((b) => (b.disabled = true));
+        removeEventListener('keydown', onKey);
+        brawlDodge = null;
+        msg.textContent = win ? '勝った！' : '負けた…';
+        setTimeout(() => {
+          world.scene.remove(foe.root);
+          foe = null;
+          me.style.transform = '';
+          paw.hidden = true;
+          msg.textContent = '';
+          dirs.forEach((b) => (b.disabled = false));
+          show('train');
+          resolve(win);
+        }, 900);
+      }
+      function next() {
+        if (done) return;
+        if (lives <= 0) return finish(false);
+        if (i >= plan.punches.length) return finish(true);
+        cur = plan.punches[i++];
+        cur.t0 = performance.now();
+        paw.className = `paw d${cur.dir}`;
+        paw.style.setProperty('--win', cur.window + 's');
+        const ring = $('b-ring');
+        ring.style.animation = 'none'; void ring.offsetWidth; ring.style.animation = '';
+        paw.hidden = false;
+        paw.dataset.dir = cur.dir;
+        me.style.transform = '';
+        me.classList.remove('hit');
+        timer = setTimeout(() => hit('よけそこねた！'), cur.window * 1000);
+      }
+      function settle(after) {
+        cur = null;
+        clearTimeout(timer);
+        paw.hidden = true;
+        hud();
+        timer = setTimeout(next, after);
+      }
+      function hit(text) {
+        if (!cur || done) return;
+        lives--;
+        thud();
+        SFX.grumble();
+        me.classList.add('hit');
+        msg.textContent = text;
+        if (cat) cat.react && cat.react('tired', 0.5);
+        settle(plan.gap * 1000 + 250);
+      }
+      function dodge(d) {
+        if (!cur || done) return;
+        if (d !== G.dodgeOf(cur.dir)) return hit('そっちじゃない！');
+        dodged++;
+        SFX.swish();
+        const o = OFF[d];
+        me.style.transform = `translate(${o[0]}px, ${o[1]}px)`;
+        msg.textContent = '';
+        settle(plan.gap * 1000);
+      }
+      function onKey(e) {
+        const k = { ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3 }[e.code];
+        if (k === undefined) return;
+        e.preventDefault();
+        dodge(k);
+      }
+      brawlDodge = dodge;
+      addEventListener('keydown', onKey);
+      hud();
+      msg.textContent = 'よーい…';
+      timer = setTimeout(() => { msg.textContent = ''; next(); }, 1200);
+    });
+  }
 
   // お店
   // 服の可愛さを ♥ の数で（数字は出さない）
@@ -1038,6 +1174,7 @@
         cat.root.position.y = Math.sin(k * Math.PI) * 0.9;
       }
       cat.animate(t, dt, pose, poseOpts);
+      if (foe) foe.animate(t + 1.3, dt, 'fight', {});
       world.updateWalk(t, dt, pose === 'walk');
       if (pose === 'walk') world.props.steps.children.forEach((d) => { d.position.z -= dt * 1.45; if (d.position.z < -2.6) d.position.z += 5.2; });
       if (pose === 'fight') world.props.bag.rotation.x = Math.sin(t * 9) * 0.15;

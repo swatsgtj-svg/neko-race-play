@@ -84,6 +84,28 @@
     <div id="countdown" class="countdown" hidden></div>
   </section>
 
+  <!-- ケンカ（猫パンチをよけるミニゲーム） -->
+  <section id="brawl" class="screen brawl" hidden>
+    <header class="panel brawlhud">
+      <div class="row">
+        <b id="b-title"></b>
+        <span id="b-lives" class="lives"></span>
+      </div>
+      <div class="row small"><span id="b-count"></span><span class="muted">パンチと反対の方向へよけろ！</span></div>
+    </header>
+    <div class="arena" id="b-arena">
+      <div class="me-dot" id="b-me">ニャ</div>
+      <div class="paw" id="b-paw" hidden><i class="ring" id="b-ring"></i>👊</div>
+      <p class="b-msg" id="b-msg"></p>
+    </div>
+    <div class="dpad">
+      <button class="dir up" data-dir="0" aria-label="上へよける">▲</button>
+      <button class="dir left" data-dir="3" aria-label="左へよける">◀</button>
+      <button class="dir right" data-dir="1" aria-label="右へよける">▶</button>
+      <button class="dir down" data-dir="2" aria-label="下へよける">▼</button>
+    </div>
+  </section>
+
   <!-- ダイアログ -->
   <div id="modal" class="modal" hidden>
     <div class="panel sheet">

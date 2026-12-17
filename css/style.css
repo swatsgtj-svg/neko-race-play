@@ -173,3 +173,22 @@ textarea.code { width: 100%; font: 13px/1.4 ui-monospace, Menlo, Consolas, monos
 .ranking.scores td:last-child { font-weight: 400; color: var(--muted); }
 .send-box { margin-top: 12px; }
 .send-row input { width: 100%; box-sizing: border-box; }
+
+/* ケンカ */
+.brawl { z-index: 30; background: rgba(60, 20, 10, 0.18); }
+.brawlhud { width: min(100%, 460px); margin: 0 auto; }
+.brawlhud .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.lives { color: #e11d48; font-size: 20px; letter-spacing: 2px; }
+.arena { position: relative; width: min(78vw, 300px); height: min(78vw, 300px); margin: 0 auto; pointer-events: none; }
+.me-dot { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; background: rgba(255,255,255,0.9); display: grid; place-items: center; font-weight: 800; color: var(--ink); transition: transform 0.12s ease-out; box-shadow: 0 4px 12px rgba(0,0,0,0.2); }
+.me-dot.hit { background: #fecaca; animation: padmiss 0.3s ease-out; }
+.paw { position: absolute; width: 76px; height: 76px; margin: -38px 0 0 -38px; display: grid; place-items: center; font-size: 40px; }
+.paw.d0 { left: 50%; top: 6%; } .paw.d1 { left: 94%; top: 50%; } .paw.d2 { left: 50%; top: 94%; } .paw.d3 { left: 6%; top: 50%; }
+.paw .ring { position: absolute; inset: 0; border-radius: 50%; border: 5px solid #e11d48; animation: ringclose var(--win, 0.7s) linear forwards; }
+@keyframes ringclose { from { transform: scale(1.6); opacity: 0.4; } to { transform: scale(0.55); opacity: 1; } }
+.b-msg { position: absolute; left: 0; right: 0; bottom: -6px; text-align: center; font-weight: 800; font-size: 20px; color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,0.5); margin: 0; }
+.dpad { width: min(100%, 300px); margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 72px); gap: 6px; }
+.dir { font: inherit; font-size: 26px; color: #fff; border: 0; border-radius: 18px; background: var(--accent); box-shadow: 0 5px 0 var(--accent-dark); touch-action: none; cursor: pointer; }
+.dir:active, .dir.hit { transform: translateY(3px); box-shadow: 0 2px 0 var(--accent-dark); }
+.dir:disabled { opacity: 0.4; }
+.dir.up { grid-column: 2; grid-row: 1; } .dir.left { grid-column: 1; grid-row: 2; } .dir.right { grid-column: 3; grid-row: 2; } .dir.down { grid-column: 2; grid-row: 3; }

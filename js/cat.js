@@ -541,7 +541,7 @@
 
     // 強さに合わせてムキムキにする（0〜30）
     cat.setBuild = function (power) {
-      const k = Math.max(0, Math.min(1, power / 30));
+      const k = Math.max(0, Math.min(1, power / ((NR.BAL && NR.BAL.STAT_MAX) || 40)));
       cat.build = k;
       torso.scale.x = 0.86 * (1 + k * 0.22);
       chest.scale.x = 0.95 * (1 + k * 0.35);

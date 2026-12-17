@@ -5,9 +5,9 @@
   const NR = (window.NR = window.NR || {});
 
   NR.BAL = {
-    STAT_MAX: 30, // パラメータの上限（体力MAX・速さ・強さ・可愛さ・清潔感）
+    STAT_MAX: 40, // パラメータの上限（体力MAX・速さ・強さ・可愛さ・清潔感）
     // 能力が高いほど伸びにくい: 実際の上がり幅 = 上がり幅 × max(growthMin, 1 - 今の値 / growthDiv)
-    growthDiv: 40,
+    growthDiv: 52,
     growthMin: 0.25,
     DAYS: 7, // 育成する日数
 
@@ -37,7 +37,7 @@
     SICK: {
       hours: 12, // 寝込む時間（半日）
       recoverRate: 0.5, // 治ったあとの体力（MAXに対する割合）
-      // 行動するたびに病気になる確率 = base × ((30 - 清潔感) / 30) ^ curve
+      // 行動するたびに病気になる確率 = base × ((40 - 清潔感) / 40) ^ curve
       base: 0.06,
       curve: 1.5,
     },
@@ -108,6 +108,25 @@
     PET: { bondLike: 1 },
 
     // 時間帯ごとのランダムな出来事（新しい時間帯になったときに起きるかも）
+    // 悪夢: 夜（21時〜）や深夜に寝たとき、この確率でうなされて体力があまり回復しない
+    NIGHTMARE: { chance: 0.18, fromDay: 2, hpMult: 0.35 },
+
+    // ケンカ: 散歩中（お店以外の行き先）に、この確率で野良猫にケンカを売られる。猫パンチをよけるミニゲームになる
+    BRAWL: {
+      chance: 0.16,
+      fromDay: 2,
+      punches: 14, // よけきれば勝ち
+      lives: 3, // この回数当たると負け
+      windowStart: 0.78, // パンチが来るまでの秒数（最初）
+      windowEnd: 0.4, // パンチが来るまでの秒数（最後）
+      speedBonus: 0.004, // 速さ1につき、見切りやすさ +0.4%
+      gap: 0.35, // パンチとパンチのあいだ（秒）
+      win: { power: 1, bond: 0 }, // 勝つと強さが少し上がる
+      lose: { hp: -6, hours: 6 }, // 負けると怪我をして6時間休む
+      autoWinRate: 0.25, // 画面なしの自動プレイで勝つ確率
+      foes: ['ドラ', 'ブチ', 'ギン', 'キズ丸', 'ノラ吉'],
+    },
+
     EVENT_CHANCE: 0.22,
     EVENTS: [
       { id: 'banana', w: 3, text: 'バナナが落ちていた！食べたら元気が出た', eff: { hp: 5 } },
@@ -156,7 +175,7 @@
       climbBase: 0.3, // 登る速さ(m/秒) = climbBase + 速さ × climbPerSpeed + 強さ × climbPerPower
       climbPerSpeed: 0.025,
       climbPerPower: 0.025,
-      humanCarryMax: 40, // 可愛さ30のとき人間が運んでくれる距離（可愛さに比例、最低1m）
+      humanCarryMax: 40, // 可愛さ40のとき人間が運んでくれる距離（可愛さに比例、最低1m）
       pushBase: 0.6, // 岩を押す速さ(m/秒) = pushBase + 強さ × pushPerPower
       pushPerPower: 0.07,
       runBase: 3.0, // 走る速さ(m/秒) = runBase + 速さ × runPerSpeed
@@ -173,13 +192,13 @@
       cheerMax: 0.2, // 最後の直線で、なつき度100なら速さ +20%（飼い主の応援）
       // ライバル猫7匹（どれも1週間しっかり鍛えた強敵。gear はレースに持ってくる道具）
       rivals: [
-        { name: 'ボス猫ゴン', pattern: 'chatora', gear: ['wristband', 'jersey'], stats: { hpMax: 26, speed: 16, power: 28, cute: 6, bond: 40 } },
-        { name: '韋駄天シロ', pattern: 'hachi', gear: ['shoes', 'jersey'], stats: { hpMax: 20, speed: 29, power: 15, cute: 12, bond: 50 } },
-        { name: 'アイドルモモ', pattern: 'mike', gear: ['shoes'], stats: { hpMax: 18, speed: 19, power: 16, cute: 29, bond: 80 } },
-        { name: 'タフなクロ', pattern: 'hachi', gear: ['wristband', 'shoes'], stats: { hpMax: 30, speed: 19, power: 19, cute: 10, bond: 60 } },
-        { name: '万能トラ吉', pattern: 'chatora', gear: ['wristband', 'shoes', 'jersey'], stats: { hpMax: 23, speed: 21, power: 19, cute: 17, bond: 60 } },
-        { name: 'クールなサバ', pattern: 'saba', gear: ['shoes', 'wristband'], stats: { hpMax: 22, speed: 25, power: 16, cute: 14, bond: 40 } },
-        { name: 'のんびりタマ', pattern: 'mike', gear: ['jersey'], stats: { hpMax: 26, speed: 14, power: 14, cute: 22, bond: 90 } },
+        { name: 'ボス猫ゴン', pattern: 'chatora', gear: ['wristband', 'jersey'], stats: { hpMax: 29, speed: 18, power: 32, cute: 7, bond: 40 } },
+        { name: '韋駄天シロ', pattern: 'hachi', gear: ['shoes', 'jersey'], stats: { hpMax: 23, speed: 33, power: 17, cute: 14, bond: 50 } },
+        { name: 'アイドルモモ', pattern: 'mike', gear: ['shoes'], stats: { hpMax: 20, speed: 21, power: 18, cute: 33, bond: 80 } },
+        { name: 'タフなクロ', pattern: 'hachi', gear: ['wristband', 'shoes'], stats: { hpMax: 34, speed: 21, power: 21, cute: 11, bond: 60 } },
+        { name: '万能トラ吉', pattern: 'chatora', gear: ['wristband', 'shoes', 'jersey'], stats: { hpMax: 26, speed: 24, power: 21, cute: 19, bond: 60 } },
+        { name: 'クールなサバ', pattern: 'saba', gear: ['shoes', 'wristband'], stats: { hpMax: 25, speed: 28, power: 18, cute: 16, bond: 40 } },
+        { name: 'のんびりタマ', pattern: 'mike', gear: ['jersey'], stats: { hpMax: 29, speed: 16, power: 16, cute: 25, bond: 90 } },
       ],
     },
   };
