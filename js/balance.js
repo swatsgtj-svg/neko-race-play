@@ -46,12 +46,12 @@
     ACTIONS: {
       sleep: { name: '寝る', desc: '体力回復', hpRate: 0.5, hpRateNight: 1.0, hpRateLate: 0.8 },
       eat: { name: '食べる', desc: '体力回復・なつき度', hpRate: 0.35, hpMin: 4, bond: 5 },
-      walk: { name: '散歩', desc: '体力MAX・速さ・強さ', hp: -4, gain: { hpMax: 2, speed: 1, power: 1, clean: -1 } },
+      walk: { name: '散歩', desc: '体力MAX・速さ', hp: -5, gain: { hpMax: 2, speed: 1, clean: -1 } },
       clean: { name: '掃除', desc: '清潔感', hp: -2, gain: { clean: 4 } },
       climb: { name: '登る', desc: '速さ大', hp: -8, gain: { speed: 3, clean: -1 } },
       shop: { name: 'ショッピング', desc: 'お買い物', hp: -2 }, // お店が開く。能力は上がらない
       fight: { name: '格闘', desc: '強さ大', hp: -8, gain: { power: 3, clean: -1 } },
-      job: { name: '猫カフェでバイト', desc: 'お金', hp: -5, moneyBase: 40, moneyPerCute: 2 },
+      job: { name: '猫カフェでバイト', desc: 'お金', hp: -4, moneyBase: 60, moneyPerCute: 3 },
     },
     ACTION_ORDER: ['sleep', 'eat', 'walk', 'clean', 'climb', 'shop', 'fight', 'job'],
 
@@ -60,9 +60,10 @@
     //       （頭・首・体に1つずつ。持ち物から着がえられる）。'use' は使うとなくなる消耗品。
     // desc は画面に出す説明。どの行動で何がどれだけ上がるかは見せないように、数字は書かない。
     ITEMS: {
-      wristband: { name: '筋トレリストバンド', kind: 'gear', price: 300, desc: '格闘と散歩のトレーニングがはかどる', fx: { fight: { power: 2 }, walk: { power: 1 } } },
-      shoes: { name: '肉球スパイク', kind: 'gear', price: 300, desc: '登ると散歩がはかどる', fx: { climb: { speed: 2 }, walk: { speed: 1 } } },
-      jersey: { name: 'ねこジャージ', kind: 'gear', price: 250, desc: '散歩がらくになり、体力もつきやすい', fx: { walk: { hpMax: 1 } }, walkHp: 1 },
+      // race: レース本番での効果（倍率）。run 走る速さ / dig 1回で掘る量 / climb 登る速さ / push 岩を押す速さ / stamina スタミナ
+      wristband: { name: '筋トレリストバンド', kind: 'gear', price: 300, desc: '格闘のトレーニングがはかどる。レースでも穴掘りと岩おしが力強くなる', fx: { fight: { power: 2 }, walk: { power: 1 } }, race: { dig: 1.35, push: 1.25 } },
+      shoes: { name: '肉球スパイク', kind: 'gear', price: 300, desc: '登るトレーニングがはかどる。レースでも走りと塀のぼりが速くなる', fx: { climb: { speed: 2 }, walk: { speed: 1 } }, race: { run: 1.07, climb: 1.2 } },
+      jersey: { name: 'ねこジャージ', kind: 'gear', price: 250, desc: '散歩がらくになり体力もつきやすい。レースでもバテにくくなる', fx: { walk: { hpMax: 1 } }, walkHp: 1, race: { stamina: 1.25 } },
       roller: { name: 'コロコロ', kind: 'gear', price: 150, desc: '掃除がはかどり、毎朝よごれにくくなる', fx: { clean: { clean: 3 } }, noMorningDirt: true },
       ribbon: { name: 'おしゃれリボン', kind: 'wear', slot: 'head', cute: 3, price: 80 },
       knit: { name: 'ぽんぽんニット帽', kind: 'wear', slot: 'head', cute: 5, price: 180 },
@@ -73,12 +74,38 @@
       tshirt: { name: 'しましまシャツ', kind: 'wear', slot: 'body', cute: 3, price: 100 },
       sweater: { name: 'ふわふわセーター', kind: 'wear', slot: 'body', cute: 5, price: 200 },
       cape: { name: 'きらきらケープ', kind: 'wear', slot: 'body', cute: 8, price: 380 },
-      protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: '次の散歩・登る・格闘の効き目が2倍' },
+      protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: 'このあと3回の散歩・登る・格闘の効き目が2倍' },
       drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）' },
       karikari: { name: '高級カリカリ', kind: 'use', price: 100, desc: '次の「食べる」で元気満タン、体もじょうぶに' },
     },
     ITEM_ORDER: ['wristband', 'shoes', 'jersey', 'roller', 'ribbon', 'knit', 'crown', 'bell', 'bowtie', 'pearl', 'tshirt', 'sweater', 'cape', 'protein', 'drink', 'karikari'],
     WEAR_SLOTS: { head: '頭', neck: '首', body: '体' },
+    PROTEIN_USES: 3, // 筋肉サプリが効く回数
+
+    // 散歩の行き先。ふつうの行き先から1つ、たまにレアな行き先に着く。
+    // gain は散歩の効果に足す分、hp は体力の増減（散歩の消費に足す）。
+    WALK: {
+      places: [
+        { id: 'river', name: '川', w: 1, gain: { clean: -1 }, hp: 1 },
+        { id: 'park', name: '公園', w: 1, gain: { speed: 1 } },
+        { id: 'mountain', name: '山', w: 1, gain: { hpMax: 1, power: 1 }, hp: -2 },
+      ],
+      rare: [
+        { id: 'recycle', name: 'リサイクルショップ', chance: 0.08, shop: 'recycle' }, // お店の品が半額
+        { id: 'pharmacy', name: '激やば薬屋', chance: 0.06, shop: 'pharmacy', fromDay: 2 }, // 能力が大きく上がるサプリ
+      ],
+    },
+    RECYCLE_RATE: 0.5, // リサイクルショップの値段（ふつうの値段に対する割合）
+    // 激やば薬屋のサプリ。その場で飲み、伸びにくさに関係なく大きく上がる。副作用で清潔感が下がる。
+    PHARMACY: {
+      mukimuki: { name: 'ムキムキZ', price: 450, desc: '強さがものすごく上がる…らしい。変な汗が出る', eff: { power: 5, clean: -3 } },
+      hayaashi: { name: 'ハヤアシX', price: 450, desc: '足がものすごく速くなる…らしい。変な汗が出る', eff: { speed: 5, clean: -3 } },
+      tafu: { name: 'タフネスDX', price: 400, desc: 'ものすごくタフになる…らしい。変な汗が出る', eff: { hpMax: 5, clean: -3 } },
+    },
+    PHARMACY_ORDER: ['mukimuki', 'hayaashi', 'tafu'],
+
+    // なでる場所ごとの反応。like: 好きな場所（その時間帯に1回だけ、なつき度が少し上がる）
+    PET: { bondLike: 1 },
 
     // 時間帯ごとのランダムな出来事（新しい時間帯になったときに起きるかも）
     EVENT_CHANCE: 0.22,
@@ -96,7 +123,7 @@
     // 同じ行動を続けたときのボーナスと「飽き」
     STREAK: {
       acts: ['walk', 'clean', 'climb', 'fight', 'job'], // 対象の行動
-      bonus2: 1, // 2回連続: 上がる能力すべてに +1
+      bonus2: 1, // 2回連続: いちばん上がる能力に +1
       bonus3: 2, // 3回以上連続: +2
       boredFrom: 3, // 3回目から飽きることがある
       boredChance: 0.3, // 3回目で30%、4回目以降は +20% ずつ
@@ -137,20 +164,22 @@
       staminaBase: 15, // レースのスタミナ = staminaBase + 体力MAX × staminaPerHpMax
       staminaPerHpMax: 2.0,
       staminaDrain: 1.0, // 1秒あたりの消費（走る・登る）
-      dashMult: 1.35, // ダッシュ中の速さ倍率
+      dashMult: 1.35, // ダッシュ中の速さ倍率（走る・登る・岩おし）
+      tapDash: 0.3, // 左右交互に1回タップするとダッシュが続く秒数
+      tapDashMax: 0.6, // ためられるダッシュの秒数
       dashDrain: 3.0, // ダッシュ中の1秒あたりの消費
       digDrain: 0.3, // 1回掘るごとの消費
       tiredMult: 0.55, // スタミナ切れのときの速さ倍率
       cheerMax: 0.2, // 最後の直線で、なつき度100なら速さ +20%（飼い主の応援）
-      // ライバル猫7匹（どれも1週間しっかり鍛えた強敵）
+      // ライバル猫7匹（どれも1週間しっかり鍛えた強敵。gear はレースに持ってくる道具）
       rivals: [
-        { name: 'ボス猫ゴン', pattern: 'chatora', stats: { hpMax: 24, speed: 14, power: 26, cute: 6, bond: 40 } },
-        { name: '韋駄天シロ', pattern: 'hachi', stats: { hpMax: 18, speed: 27, power: 13, cute: 12, bond: 50 } },
-        { name: 'アイドルモモ', pattern: 'mike', stats: { hpMax: 18, speed: 17, power: 14, cute: 29, bond: 80 } },
-        { name: 'タフなクロ', pattern: 'hachi', stats: { hpMax: 30, speed: 17, power: 17, cute: 10, bond: 60 } },
-        { name: '万能トラ吉', pattern: 'chatora', stats: { hpMax: 22, speed: 20, power: 18, cute: 16, bond: 60 } },
-        { name: 'クールなサバ', pattern: 'saba', stats: { hpMax: 20, speed: 23, power: 14, cute: 14, bond: 40 } },
-        { name: 'のんびりタマ', pattern: 'mike', stats: { hpMax: 26, speed: 12, power: 12, cute: 22, bond: 90 } },
+        { name: 'ボス猫ゴン', pattern: 'chatora', gear: ['wristband', 'jersey'], stats: { hpMax: 24, speed: 14, power: 26, cute: 6, bond: 40 } },
+        { name: '韋駄天シロ', pattern: 'hachi', gear: ['shoes', 'jersey'], stats: { hpMax: 18, speed: 27, power: 13, cute: 12, bond: 50 } },
+        { name: 'アイドルモモ', pattern: 'mike', gear: ['shoes'], stats: { hpMax: 18, speed: 17, power: 14, cute: 29, bond: 80 } },
+        { name: 'タフなクロ', pattern: 'hachi', gear: ['wristband', 'shoes'], stats: { hpMax: 30, speed: 17, power: 17, cute: 10, bond: 60 } },
+        { name: '万能トラ吉', pattern: 'chatora', gear: ['wristband', 'shoes', 'jersey'], stats: { hpMax: 22, speed: 20, power: 18, cute: 16, bond: 60 } },
+        { name: 'クールなサバ', pattern: 'saba', gear: ['shoes', 'wristband'], stats: { hpMax: 20, speed: 23, power: 14, cute: 14, bond: 40 } },
+        { name: 'のんびりタマ', pattern: 'mike', gear: ['jersey'], stats: { hpMax: 26, speed: 12, power: 12, cute: 22, bond: 90 } },
       ],
     },
   };

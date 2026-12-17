@@ -25,7 +25,10 @@
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY));
-      if (s && s.version === 2 && NR.PATTERNS[s.pattern]) return s; // 古い形式の保存は使わない
+      if (s && s.version === 2 && NR.PATTERNS[s.pattern]) {
+        if (s.buff && typeof s.buff.protein === 'boolean') s.buff.protein = s.buff.protein ? 1 : 0; // 前の形式
+        return s;
+      } // 古い形式の保存は使わない
     } catch (_) {}
     return null;
   }
@@ -66,7 +69,8 @@
       st.gear = data.gear || {};
       st.wear = Object.assign({ head: null, neck: null, body: null }, data.wear || {});
       st.bag = Object.assign({ protein: 0, drink: 0, karikari: 0 }, data.bag || {});
-      st.buff = Object.assign({ protein: false, karikari: false }, data.buff || {});
+      st.buff = Object.assign({ protein: 0, karikari: false }, data.buff || {});
+      if (st.buff.protein === true) st.buff.protein = 1; // 前の形式（true/false）
       st.history = [];
       if (st.phase === 'done') st.phase = 'race';
       return { ok: true, state: st };
@@ -86,23 +90,148 @@
     if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
     return actx;
   }
-  function meow(soft) {
+  // 猫の声（録音ではなく、その場で合成するオリジナルの音）
+  // 声の高さ f0 を「上がって下がる」ように動かし、口の形（フォルマント）を「イ→ア→オ」と動かすと「ニャーオ」に聞こえる。
+  function voice(o) {
     const c = ctx(); if (!c) return;
-    const now = c.currentTime, o = c.createOscillator(), o2 = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter();
-    o.type = 'triangle'; o2.type = 'sine';
-    const a = soft ? 480 : 560, p = soft ? 660 : 820, e = soft ? 390 : 440, d = soft ? 0.36 : 0.48;
-    [[o, 1], [o2, 2]].forEach(([x, m]) => {
-      x.frequency.setValueAtTime(a * m, now);
-      x.frequency.exponentialRampToValueAtTime(p * m, now + d * 0.35);
-      x.frequency.exponentialRampToValueAtTime(e * m, now + d);
-      x.connect(f); x.start(now); x.stop(now + d + 0.02);
+    const now = c.currentTime + (o.delay || 0);
+    const d = o.dur;
+    const src = c.createOscillator();
+    src.type = o.harsh ? 'sawtooth' : 'triangle';
+    src.frequency.setValueAtTime(o.f0, now);
+    src.frequency.exponentialRampToValueAtTime(o.peak, now + d * (o.peakAt || 0.35));
+    src.frequency.exponentialRampToValueAtTime(o.end, now + d);
+    // ゆらぎ（ビブラート）
+    const vib = c.createOscillator(), vibG = c.createGain();
+    vib.frequency.value = o.vib || 6;
+    vibG.gain.value = o.f0 * 0.015;
+    vib.connect(vibG); vibG.connect(src.frequency);
+    // 口の形: 2つの帯域フィルターを並べる
+    const out = c.createGain();
+    const F = o.formants || [[380, 900, 500], [2000, 1350, 950]];
+    F.forEach(([a, b, e], i) => {
+      const f = c.createBiquadFilter();
+      f.type = 'bandpass';
+      f.Q.value = i ? 7 : 4;
+      f.frequency.setValueAtTime(a, now);
+      f.frequency.linearRampToValueAtTime(b, now + d * 0.4);
+      f.frequency.linearRampToValueAtTime(e, now + d);
+      const g = c.createGain();
+      g.gain.value = i ? 0.55 : 1;
+      src.connect(f); f.connect(g); g.connect(out);
     });
-    f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.8;
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(soft ? 0.08 : 0.12, now + 0.06);
-    g.gain.exponentialRampToValueAtTime(0.001, now + d);
-    f.connect(g); g.connect(c.destination);
+    // 音量の山
+    const env = c.createGain();
+    const v = o.vol || 0.5;
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.exponentialRampToValueAtTime(v, now + Math.min(0.05, d * 0.2));
+    env.gain.setValueAtTime(v, now + d * 0.6);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + d);
+    // ころころ（トリル）
+    if (o.trill) {
+      const am = c.createOscillator(), amG = c.createGain();
+      am.frequency.value = o.trill;
+      amG.gain.value = 0.35;
+      const mid = c.createGain();
+      mid.gain.value = 0.65;
+      am.connect(amG); amG.connect(mid.gain);
+      out.connect(mid); mid.connect(env);
+      am.start(now); am.stop(now + d + 0.05);
+    } else out.connect(env);
+    env.connect(c.destination);
+    src.start(now); vib.start(now);
+    src.stop(now + d + 0.05); vib.stop(now + d + 0.05);
   }
+  let noiseBuf = null;
+  function noise(c) {
+    if (!noiseBuf) {
+      noiseBuf = c.createBuffer(1, c.sampleRate * 1.5, c.sampleRate);
+      const a = noiseBuf.getChannelData(0);
+      for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+    }
+    const n = c.createBufferSource();
+    n.buffer = noiseBuf;
+    return n;
+  }
+  const SFX = {
+    // ふつうの「ニャーオ」
+    meow: () => voice({ f0: 520, peak: 780, end: 470, dur: 0.58, vol: 0.55 }),
+    // やさしい「ニャ〜」
+    soft: () => voice({ f0: 600, peak: 720, end: 560, dur: 0.38, vol: 0.32, formants: [[420, 800, 650], [1900, 1500, 1300]] }),
+    // 短い「ミャッ」
+    mew: () => voice({ f0: 780, peak: 940, end: 820, dur: 0.17, vol: 0.4, peakAt: 0.5, formants: [[420, 850, 800], [2100, 1600, 1500]] }),
+    // うれしい「ニャ〜ン♪」（ころころ）
+    trill: () => voice({ f0: 430, peak: 720, end: 640, dur: 0.55, vol: 0.45, trill: 26, peakAt: 0.7, formants: [[400, 750, 700], [1800, 1500, 1400]] }),
+    // 不満そうな「ニャ゛ー」
+    grumble: () => voice({ f0: 400, peak: 430, end: 330, dur: 0.5, vol: 0.4, harsh: true, formants: [[600, 750, 520], [1300, 1200, 900]] }),
+    // 「シャーッ」
+    hiss: (len = 0.7) => {
+      const c = ctx(); if (!c) return;
+      const now = c.currentTime, n = noise(c), hp = c.createBiquadFilter(), bp = c.createBiquadFilter(), g = c.createGain();
+      hp.type = 'highpass'; hp.frequency.value = 2200;
+      bp.type = 'bandpass'; bp.frequency.value = 5200; bp.Q.value = 0.7;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.35, now + 0.04);
+      g.gain.setValueAtTime(0.35, now + len * 0.55);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + len);
+      n.connect(hp); hp.connect(bp); bp.connect(g); g.connect(c.destination);
+      n.start(now); n.stop(now + len + 0.05);
+    },
+    // 低い「ウ〜」
+    growl: () => {
+      const c = ctx(); if (!c) return;
+      const now = c.currentTime, o = c.createOscillator(), lp = c.createBiquadFilter(), g = c.createGain(), am = c.createOscillator(), amG = c.createGain();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(120, now); o.frequency.linearRampToValueAtTime(140, now + 0.6);
+      lp.type = 'lowpass'; lp.frequency.value = 700;
+      am.frequency.value = 32; amG.gain.value = 0.12;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.18, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.75);
+      am.connect(amG); amG.connect(g.gain);
+      o.connect(lp); lp.connect(g); g.connect(c.destination);
+      o.start(now); am.start(now); o.stop(now + 0.8); am.stop(now + 0.8);
+    },
+    // のどを鳴らす「ゴロゴロ」
+    purr: (len = 1.4) => {
+      const c = ctx(); if (!c) return;
+      const now = c.currentTime, n = noise(c), lp = c.createBiquadFilter(), g = c.createGain(), pulse = c.createOscillator(), pG = c.createGain(), breath = c.createOscillator(), bG = c.createGain();
+      lp.type = 'lowpass'; lp.frequency.value = 260; lp.Q.value = 3;
+      pulse.type = 'square'; pulse.frequency.value = 26; pG.gain.value = 0.18;
+      breath.frequency.value = 1.6; bG.gain.value = 0.1;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.22, now + 0.15);
+      g.gain.setValueAtTime(0.22, now + len - 0.3);
+      g.gain.linearRampToValueAtTime(0.0001, now + len);
+      pulse.connect(pG); pG.connect(g.gain);
+      breath.connect(bG); bG.connect(g.gain);
+      n.loop = true;
+      n.connect(lp); lp.connect(g); g.connect(c.destination);
+      n.start(now); pulse.start(now); breath.start(now);
+      n.stop(now + len + 0.05); pulse.stop(now + len + 0.05); breath.stop(now + len + 0.05);
+    },
+    // あやしい薬の「ポコポコ」
+    bubble: () => {
+      const c = ctx(); if (!c) return;
+      for (let i = 0; i < 5; i++) {
+        const now = c.currentTime + i * 0.08, o = c.createOscillator(), g = c.createGain();
+        o.type = 'sine';
+        const f = 300 + Math.random() * 500;
+        o.frequency.setValueAtTime(f, now); o.frequency.exponentialRampToValueAtTime(f * 2.2, now + 0.07);
+        g.gain.setValueAtTime(0.08, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        o.connect(g); g.connect(c.destination); o.start(now); o.stop(now + 0.1);
+      }
+    },
+    // 足音（タップ）
+    tick: (hi) => {
+      const c = ctx(); if (!c) return;
+      const now = c.currentTime, o = c.createOscillator(), g = c.createGain();
+      o.type = 'triangle'; o.frequency.setValueAtTime(hi ? 900 : 700, now); o.frequency.exponentialRampToValueAtTime(300, now + 0.05);
+      g.gain.setValueAtTime(0.06, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      o.connect(g); g.connect(c.destination); o.start(now); o.stop(now + 0.07);
+    },
+  };
+  // 前のコードとの互換: meow(true) はやさしい声
+  function meow(soft) { (soft ? SFX.soft : SFX.meow)(); }
   function chime(notes = [523.25, 659.25, 783.99]) {
     const c = ctx(); if (!c) return;
     const now = c.currentTime;
@@ -232,7 +361,8 @@
         <li>同じ行動を続けるとボーナス。でも続けすぎると飽きることも</li>
         <li>ショッピングに行くとお店でアイテムが買える。服やアクセサリーを身につけると可愛くなる</li>
         <li>どの行動で何が伸びるかは、やってみてのお楽しみ</li>
-        <li>猫をタップするとなでられる</li>
+        <li>散歩に行くと、川や公園や山へ。ときどき、めずらしいお店に出会えることも</li>
+        <li>猫をタップするとなでられる。なでる場所で反応がかわる</li>
       </ul>`, [{ label: 'はじめる', primary: true }]);
   };
   $('btn-continue').onclick = () => {
@@ -339,7 +469,7 @@
     let sk = '';
     if (st && st.act && st.n >= 2) sk = `${B.ACTIONS[st.act].name} ${st.n}回連続中${st.n >= B.STREAK.boredFrom - 1 ? '（そろそろ飽きるかも）' : ''}`;
     const buffs = [];
-    if (s.buff.protein) buffs.push('サプリ効果中');
+    if (s.buff.protein > 0) buffs.push(`サプリ効果 あと${s.buff.protein}回`);
     if (s.buff.karikari) buffs.push('カリカリ用意済み');
     $('streak').textContent = [sk, ...buffs].filter(Boolean).join('・');
     cat.setBuild(s.power);
@@ -366,6 +496,15 @@
   };
   const ACT_DONE = { sleep: 'ぐっすり寝た', eat: 'ごはんを食べた', walk: '散歩した', clean: 'きれいに掃除した', climb: 'タワーを登った', shop: 'ショッピングに出かけた', fight: '格闘のトレーニングをした', job: '猫カフェでバイトした' };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 散歩の行き先ごとの演出
+  const WALK_POP = { river: 'ぱしゃぱしゃ', park: 'るんるん', mountain: 'えっさほいさ', recycle: 'おや？', pharmacy: 'ここは…？' };
+  const WALK_FLAVOR = {
+    river: ['川ぞいをお散歩。魚がぴちゃっと跳ねた！', '川風が気持ちいい。水しぶきでちょっとぬれちゃった。'],
+    park: ['公園を走り回った！すべり台もすべった。', 'ベンチのおじいさんに手をふってもらった。'],
+    mountain: ['山道をのぼった。ちょっときついけど景色は最高！', '木の根っこをぴょんぴょん飛びこえた。'],
+    recycle: ['見たことのないお店を見つけた。「リサイクルショップ」…？ のぞいてみると、いつものお店の品が半額で並んでいる！'],
+    pharmacy: ['路地裏の奥に、あやしく光るお店が…。看板には「激やば薬屋」と書いてある。'],
+  };
 
   async function doAct(act) {
     if (busy) return;
@@ -378,7 +517,9 @@
     save();
     pose = ACT_POSE[act];
     poseOpts = { speed: 1 };
-    world.showProps(act);
+    const place = act === 'walk' && r.place ? r.place : null;
+    if (place) world.showPlace(place.id);
+    world.showProps(place ? null : act);
     if (act === 'climb') {
       cat.root.position.set(-1.38, 0, -0.9);
       cat.root.rotation.y = Math.atan2(-0.22, -0.3);
@@ -386,24 +527,30 @@
     if (act === 'fight' || act === 'climb') thud();
     meow(act === 'sleep' || act === 'eat');
     const t0 = performance.now();
-    const dur = 1900;
+    const dur = place ? 2800 : 1900;
     climbAnim = act === 'climb' ? { t0, dur } : null;
     // 上がった数値は見せず、ひとことだけ出す
-    setTimeout(() => popAtCat(ACT_POP[act]), 500);
+    setTimeout(() => popAtCat(place ? WALK_POP[place.id] : ACT_POP[act]), 500);
+    if (place && place.shop) setTimeout(() => { pose = 'shop'; SFX.mew(); }, 1700);
     await wait(dur);
     climbAnim = null;
     cat.root.position.set(0, 0, 0);
     cat.root.rotation.y = 0;
     world.showProps(null);
+    if (place && place.shop) pose = 'shop';
+    else if (place) pose = 'stand';
 
     // 結果
     const notes = r.notes.length ? `<ul class="notes">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
-    const label = act === 'sleep' && slotBefore.sleepOnly ? 'おやすみなさい' : ACT_DONE[act];
-    const fl = ACT_FLAVOR[act];
+    const label = act === 'sleep' && slotBefore.sleepOnly ? 'おやすみなさい' : place ? `${ACT_DONE[act]}（${place.name}）` : ACT_DONE[act];
+    const fl = place ? WALK_FLAVOR[place.id] : ACT_FLAVOR[act];
     const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : '';
     await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
 
-    if (r.openShop) await shopModal();
+    if (r.openShop) await shopModal('shop');
+    if (place && place.shop === 'recycle') await shopModal('recycle');
+    if (place && place.shop === 'pharmacy') await pharmacyModal();
+    if (place) { world.showPlace(null); idlePose(); }
     if (r.sick) {
       pose = 'sick';
       chime([392, 330, 262]);
@@ -433,27 +580,31 @@
   // お店
   // 服の可愛さを ♥ の数で（数字は出さない）
   const cuteLevel = (it) => (it.cute >= 7 ? 3 : it.cute >= 5 ? 2 : 1);
-  function shopModal() {
+  // where: 'shop' ふつうのお店 / 'recycle' リサイクルショップ（半額）
+  function shopModal(where = 'shop') {
     return new Promise((resolve) => {
+      const recycle = where === 'recycle';
       const draw = () => {
         const row = (id) => {
           const it = B.ITEMS[id];
+          const price = G.priceOf(id, where);
           const owned = it.kind === 'use' ? state.bag[id] || 0 : state.gear[id];
-          const can = it.kind === 'use' ? state.money >= it.price : !owned && state.money >= it.price;
+          const can = it.kind === 'use' ? state.money >= price : !owned && state.money >= price;
           const tag = it.kind === 'use' ? `<span class="tag">×${owned}</span>` : owned ? '<span class="tag">持っている</span>' : '';
           const d = it.kind === 'wear' ? `${B.WEAR_SLOTS[it.slot]}につける　かわいさ ${'♥'.repeat(cuteLevel(it))}` : it.desc;
-          return `<div class="item"><b>${it.name}${tag}</b><span class="d">${d}</span><button class="btn ${can ? 'primary' : ''}" data-buy="${id}" ${can ? '' : 'disabled'}>${it.price}円</button></div>`;
+          const old = recycle ? `<s class="old">${it.price}円</s>` : '';
+          return `<div class="item"><b>${it.name}${tag}</b><span class="d">${d}</span><button class="btn ${can ? 'primary' : ''}" data-buy="${id}" ${can ? '' : 'disabled'}>${old}${price}円</button></div>`;
         };
         const group = (title, kind) => `<h4 class="shop-h">${title}</h4><div class="items">${B.ITEM_ORDER.filter((id) => B.ITEMS[id].kind === kind).map(row).join('')}</div>`;
-        $('m-body').innerHTML = `<p class="small muted">所持金 <b>${state.money}円</b>。服は買うとすぐ身につけます（持ち物から着がえられます）。</p>`
-          + group('おしゃれ（身につけると可愛くなる）', 'wear') + group('トレーニング道具（ずっと効く）', 'gear') + group('消耗品', 'use');
+        $('m-body').innerHTML = `<p class="small muted">${recycle ? 'ぜんぶ<b>半額</b>！ ' : ''}所持金 <b>${state.money}円</b>。服は買うとすぐ身につけます（持ち物から着がえられます）。</p>`
+          + group('トレーニング道具（ずっと効く・レースでも役立つ）', 'gear') + group('おしゃれ（身につけると可愛くなる）', 'wear') + group('消耗品', 'use');
       };
-      $('m-title').textContent = 'ねこ用品のお店';
+      $('m-title').textContent = recycle ? 'リサイクルショップ' : 'ねこ用品のお店';
       draw();
       $('m-body').onclick = (e) => {
         const b = e.target.closest('[data-buy]');
         if (!b) return;
-        const res = G.buy(state, b.dataset.buy);
+        const res = G.buy(state, b.dataset.buy, where);
         if (res.ok) { chime([659.25, 880]); save(); renderTrain(); cat.setGear(state.gear, state.wear); }
         draw();
       };
@@ -462,6 +613,45 @@
       const done = document.createElement('button');
       done.className = 'btn primary';
       done.textContent = 'お店を出る';
+      done.onclick = () => { $('m-body').onclick = null; $('modal').hidden = true; resolve(); };
+      box.appendChild(done);
+      $('modal').hidden = false;
+    });
+  }
+
+  // 激やば薬屋（1回の来店で、それぞれ1つずつ買える。その場で飲む）
+  function pharmacyModal() {
+    return new Promise((resolve) => {
+      const sold = new Set();
+      const draw = () => {
+        $('m-body').innerHTML = `<p>あやしい店主「ヒッヒッヒ…よく来たね。ここのサプリは<b>効き目バツグン</b>だよ。そのかわり、ちょいと副作用があるけどね…」</p>
+          <p class="small muted">所持金 <b>${state.money}円</b>。買うとその場で飲みます。</p>
+          <div class="items">${B.PHARMACY_ORDER.map((id) => {
+            const it = B.PHARMACY[id];
+            const can = !sold.has(id) && state.money >= it.price;
+            return `<div class="item yaba"><b>${it.name}${sold.has(id) ? '<span class="tag">売り切れ</span>' : ''}</b><span class="d">${it.desc}</span><button class="btn ${can ? 'primary' : ''}" data-ph="${id}" ${can ? '' : 'disabled'}>${it.price}円</button></div>`;
+          }).join('')}</div>`;
+      };
+      $('m-title').textContent = '激やば薬屋';
+      draw();
+      $('m-body').onclick = async (e) => {
+        const b = e.target.closest('[data-ph]');
+        if (!b) return;
+        const id = b.dataset.ph;
+        const res = G.buy(state, id, 'pharmacy');
+        if (!res.ok) return;
+        sold.add(id);
+        SFX.bubble();
+        save(); renderTrain();
+        pose = 'shop';
+        setTimeout(() => { SFX.meow(); popAtCat({ mukimuki: 'ムキムキッ！', hayaashi: 'シュバババッ！', tafu: 'みなぎる〜！' }[id] || 'ゴクッ'); popAtCat('（変な汗…）', '#a3ff3c', 40); }, 350);
+        draw();
+      };
+      const box = $('m-btns');
+      box.innerHTML = '';
+      const done = document.createElement('button');
+      done.className = 'btn primary';
+      done.textContent = 'そっと店を出る';
       done.onclick = () => { $('m-body').onclick = null; $('modal').hidden = true; resolve(); };
       box.appendChild(done);
       $('modal').hidden = false;
@@ -517,13 +707,47 @@
     $('btn-sound').textContent = sound ? '音 ON' : '音 OFF';
   };
 
-  // 猫をなでる
+  // 猫をなでる。なでる場所で反応がかわる（好きな場所はなつき度が少し上がる）
+  const PET = {
+    head: { like: true, react: 'head', words: ['ゴロゴロ…', 'もっとなでて', 'すりすり'], sound: () => { SFX.purr(); SFX.soft(); } },
+    chin: { like: true, react: 'chin', words: ['うっとり…', 'ゴロゴロゴロ…', 'そこそこ〜'], sound: () => SFX.purr(1.8) },
+    back: { like: true, react: 'back', words: ['ぐい〜ん', 'ニャ〜ン♪', 'のび〜'], sound: () => SFX.trill() },
+    ears: { like: false, react: 'ears', words: ['ぴくぴくっ', 'ミャッ？', 'くすぐったい'], sound: () => SFX.mew() },
+    paw: { like: false, react: 'paw', words: ['ぷにぷに', 'ミャ？', 'なあに？'], sound: () => SFX.mew() },
+    belly: { like: false, react: 'belly', words: ['シャーッ！', 'お腹はダメ！', 'ねこパンチ！'], sound: () => SFX.hiss(0.55) },
+    tail: { like: false, react: 'tail', words: ['フーッ！', 'しっぽはやめて！', 'イヤッ！'], sound: () => { SFX.hiss(0.8); SFX.growl(); } },
+  };
+  let petLog = [];
   world.setTap((x, y) => {
     if (screen === 'race' || !cat || busy) return;
-    if (world.hits(x, y, cat.root)) {
-      cat.petTimer = 1.6;
-      meow(true);
-      pop('ゴロゴロ…', x, y - 40);
+    const hit = world.pick(x, y, cat.root);
+    if (!hit) return;
+    ctx();
+    let zone = cat.zoneOf(hit) || 'back';
+    let info = PET[zone];
+    const now = performance.now();
+    petLog = petLog.filter((t) => now - t < 6000);
+    petLog.push(now);
+    const pick = (a) => a[Math.floor(Math.random() * a.length)];
+    if (zone === 'belly' && state && state.bond >= 70) {
+      // なついていると、お腹もなでさせてくれる
+      info = { like: true, react: 'bellyOk', words: ['へそ天でゴロゴロ…', 'お腹もいいよ'], sound: () => SFX.purr(1.8) };
+    }
+    if (petLog.length >= 7 && info.like) {
+      // なですぎ
+      cat.react('tired', 1.8);
+      SFX.grumble();
+      pop(pick(['もういいニャ…', 'しつこいニャ', 'ぷいっ']), x, y - 40, '#9ca3af');
+      petLog = [];
+      return;
+    }
+    cat.react(info.react, info.like ? 1.8 : 1.3);
+    info.sound();
+    pop(pick(info.words), x, y - 40, info.like ? null : '#ef6f6c');
+    if (state && G.pet(state, info.like)) {
+      setTimeout(() => pop('♥', x + 26, y - 70, '#e86aa6'), 250);
+      save();
+      if (screen === 'train') renderTrain();
     }
   });
 
@@ -540,20 +764,20 @@
   async function raceIntro() {
     show('race');
     $('r-msg').textContent = '';
-    $('btn-race').disabled = true;
+    setPadsEnabled(false);
     setupRace();
     const st = state;
     const rivals = B.RACE.rivals.map((r) => `<div><span>${esc(r.name)}（${NR.PATTERNS[r.pattern].name}）</span><span class="muted">得意: ${typeOf(r.stats)}</span></div>`).join('');
     await modal('ねこレース本番！',
       `<p><b>${esc(st.name)}</b>の最終ステータス：体力MAX ${Math.floor(st.hpMax)}・速さ ${Math.floor(st.speed)}・強さ ${Math.floor(st.power)}・可愛さ ${Math.floor(G.cuteOf(st))}・なつき度 ${Math.floor(st.bond)}</p>
       <p class="small">コース：スタート直線 → <b>穴掘り</b>（連打。強さが高いほど1回でたくさん掘れる）→ <b>塀のぼり</b>（速さ・強さ）→ <b>人間エリア</b>（可愛いほど抱っこで運んでもらえる）→ <b>岩おし</b>（強さ）→ ゴール前の直線（飼い主さんの応援で、なつき度が高いほど速くなる）</p>
-      <p class="small">走っている間はボタン長押しでダッシュ。スタミナ（体力MAXで決まる）を使い切ると遅くなる。</p>
+      <p class="small"><b>左右のボタンを交互にタップ！</b> 穴掘りでは1回ごとに掘れる。走る・登る・岩おしでは、交互にタップしている間ダッシュする（同じ側を続けて押しても効かない）。ダッシュはスタミナ（体力MAXで決まる）を多く使い、使い切ると遅くなる。</p>
       <div class="rival-list">${rivals}</div>`,
       [{ label: 'スタート！', primary: true }]);
     await countdown();
     race.running = true;
     race.start = performance.now();
-    $('btn-race').disabled = false;
+    setPadsEnabled(true);
   }
 
   function setupRace() {
@@ -573,7 +797,7 @@
       rv.cat.root.position.set(world.laneX(rv.lane), 0, 0);
       r3.g.add(rv.cat.root);
     });
-    race = { sim, rivals, r3, running: false, holding: false, done: false, tiredShown: false, segShown: -1, finishedAt: null, resultShown: false };
+    race = { sim, rivals, r3, running: false, done: false, tiredShown: false, segShown: -1, finishedAt: null, resultShown: false };
     world.snapRaceCamera(cat.root.position);
     // 進み具合のバー
     $('r-track').innerHTML = '<span class="goal">GOAL</span>' + rivals.map((rv, i) => `<span class="dot" id="dot-${i}" style="background:${dotColor(rv.pattern)}"></span>`).join('') + `<span class="dot me" id="dot-me" style="background:${dotColor(st.pattern)}"></span>`;
@@ -598,31 +822,48 @@
     $('st-bar').style.background = sim.tired ? '#d9534f' : '';
     $('dot-me').style.left = `${Math.min(100, (sim.z / sim.finishZ) * 100)}%`;
     race.rivals.forEach((rv, i) => ($(`dot-${i}`).style.left = `${Math.min(100, (rv.sim.z / rv.sim.finishZ) * 100)}%`));
-    const btn = $('btn-race');
     const dig = !sim.done && sim.segment.type === 'dig';
-    btn.classList.toggle('dig', dig);
-    const want = sim.done ? 'ゴール！' : dig ? 'ほる！（連打）' : sim.segment.type === 'run' || (sim.segment.type === 'human' && !sim.carry) ? 'ダッシュ（長押し）' : 'がんばれ！';
-    if (btn.textContent !== want) btn.textContent = want;
+    const carried = !sim.done && !!sim.carry;
+    const hint = sim.done ? 'ゴール！' : dig ? '左右交互に連打で掘る！' : carried ? '抱っこで運ばれ中…' : sim.dashT > 0 && !sim.tired ? 'ダッシュ中！ 交互にタップ' : '左右交互にタップでダッシュ';
+    if ($('r-hint').textContent !== hint) $('r-hint').textContent = hint;
+    const want = sim.done || carried ? null : sim.lastSide === 'L' ? 'R' : sim.lastSide === 'R' ? 'L' : 'both';
+    $('pad-l').classList.toggle('next', want === 'L' || want === 'both');
+    $('pad-r').classList.toggle('next', want === 'R' || want === 'both');
+    $('race').classList.toggle('dashing', sim.dashT > 0 && !sim.tired && !dig);
+    $('race').classList.toggle('digging', dig);
   }
 
   function raceMsg(t) { $('r-msg').textContent = t; }
 
-  const btnRace = $('btn-race');
-  function pressRace(e) {
-    e.preventDefault();
-    if (!race || !race.running || race.sim.done) return;
-    if (race.sim.segment.type === 'dig') {
-      const amt = race.sim.dig();
+  // 左右交互のタップ
+  function setPadsEnabled(on) { ['pad-l', 'pad-r'].forEach((id) => ($(id).disabled = !on)); }
+  function padTap(side, e) {
+    if (e) e.preventDefault();
+    if (!race || race.running !== true || race.sim.done) return;
+    const res = race.sim.tap(side);
+    const el = $(side === 'L' ? 'pad-l' : 'pad-r');
+    el.classList.remove('hit', 'miss');
+    void el.offsetWidth;
+    if (res.miss) {
+      el.classList.add('miss');
+      thud();
+      return;
+    }
+    if (res.ignored) return;
+    el.classList.add('hit');
+    if (res.dig !== undefined) {
       thud();
       const p = world.toScreen(cat.headGroup, 0.2);
-      pop(`ザクッ +${amt.toFixed(1)}`, p.x + (Math.random() - 0.5) * 60, p.y - 10, '#ffe2b8');
-    } else race.holding = true;
+      pop('ザクッ', p.x + (Math.random() - 0.5) * 60, p.y - 10, '#ffe2b8');
+    } else SFX.tick(side === 'R');
   }
-  function releaseRace() { if (race) race.holding = false; }
-  btnRace.addEventListener('pointerdown', pressRace);
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => btnRace.addEventListener(ev, releaseRace));
-  addEventListener('keydown', (e) => { if (e.code === 'Space' && screen === 'race') { if (!e.repeat || race.sim.segment.type !== 'dig') pressRace(e); } });
-  addEventListener('keyup', (e) => { if (e.code === 'Space') releaseRace(); });
+  $('pad-l').addEventListener('pointerdown', (e) => padTap('L', e));
+  $('pad-r').addEventListener('pointerdown', (e) => padTap('R', e));
+  addEventListener('keydown', (e) => {
+    if (screen !== 'race' || e.repeat) return;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') padTap('L', e);
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') padTap('R', e);
+  });
 
   function placeCat(c, sim, lane, t, dt, isMe, perLane) {
     const x = world.laneX(lane);
@@ -664,7 +905,7 @@
   function tickRace(t, dt) {
     const { sim, rivals, r3 } = race;
     if (race.running) {
-      sim.step(dt, { dash: race.holding });
+      sim.step(dt, {});
       rivals.forEach((rv) => { if (!rv.sim.done) G.stepRival(rv, dt); });
       // メッセージ
       if (sim.seg !== race.segShown && !sim.done) {
@@ -736,6 +977,7 @@
         cat.root.position.y = Math.sin(k * Math.PI) * 0.9;
       }
       cat.animate(t, dt, pose, poseOpts);
+      world.updateWalk(t, dt, pose === 'walk');
       if (pose === 'walk') world.props.steps.children.forEach((d) => { d.position.z -= dt * 1.45; if (d.position.z < -2.6) d.position.z += 5.2; });
       if (pose === 'fight') world.props.bag.rotation.x = Math.sin(t * 9) * 0.15;
       const lookY = pose === 'sleep' || pose === 'sick' ? 0.35 : pose === 'climb' ? 1.0 : 0.6;

@@ -532,9 +532,10 @@
     Object.values(wearMeshes).forEach((m) => (m.visible = false));
 
     const cat = {
-      root, bodyGroup, headGroup, torso, eyeL, eyeR, earL, earR,
+      root, bodyGroup, headGroup, torso, chest, eyeL, eyeR, earL, earR,
       legs: { legFL, legFR, legBL, legBR }, tailBase, tail1, tail2, tail3,
       blinkTimer: 2.5, isBlinking: false, petTimer: 0,
+      reaction: null, // なでられたときの反応 { type, t, dur }
       build: 0,
     };
 
@@ -557,6 +558,33 @@
       legFL.band.visible = legFR.band.visible = !!gear.wristband;
       const on = new Set(Object.values(wear || {}).filter(Boolean));
       for (const id in wearMeshes) wearMeshes[id].visible = on.has(id);
+    };
+
+    // なでられた反応を始める（type: head chin ears back belly bellyOk tail paw tired）
+    cat.react = function (type, dur = 1.6) {
+      cat.reaction = { type, t: dur, dur };
+      cat.petTimer = 0;
+    };
+    // タップした場所が猫のどこか（head chin ears back belly tail paw）
+    cat.zoneOf = function (hit) {
+      if (!hit) return null;
+      const has = (grp) => { for (let o = hit.object; o; o = o.parent) if (o === grp) return true; return false; };
+      if (has(earL) || has(earR)) return 'ears';
+      if (has(headGroup)) {
+        const p = headGroup.worldToLocal(hit.point.clone());
+        return p.y < -0.06 && p.z > 0.08 ? 'chin' : 'head';
+      }
+      if (has(tailBase)) return 'tail';
+      for (const k in cat.legs) if (has(cat.legs[k].hip)) return 'paw';
+      if (has(chest)) {
+        const p = chest.worldToLocal(hit.point.clone());
+        return p.y > -0.02 ? 'chin' : 'belly';
+      }
+      if (has(torso)) {
+        const p = torso.worldToLocal(hit.point.clone());
+        return p.y < -0.12 ? 'belly' : 'back';
+      }
+      return 'back';
     };
 
     cat.animate = function (t, dt, pose, o = {}) {
@@ -767,6 +795,64 @@
       headRotX -= 0.1;
       eyesClosed = true;
     }
+    let tailPuff = 1;
+    const R = cat.reaction;
+    if (R) {
+      R.t -= dt;
+      const k = Math.min(1, (R.dur - R.t) / 0.2, R.t / 0.3); // 出だしと終わりをなめらかに
+      const w = Math.max(0, k);
+      if (R.type === 'head') {
+        // 頭: 目を細めてゴロゴロ、頭をすりよせる
+        headRotZ += (0.22 + Math.sin(t * 10) * 0.08) * w;
+        headRotX -= 0.12 * w;
+        tailBaseX = lerp(tailBaseX, 0.5, w); tailBaseZ = Math.sin(t * 1.5) * 0.15;
+        eyesClosed = true;
+      } else if (R.type === 'chin' || R.type === 'bellyOk') {
+        // あごの下・胸: 顔を上げてうっとり
+        headRotX -= 0.45 * w;
+        headRotZ += Math.sin(t * 3) * 0.06 * w;
+        bodyY -= 0.03 * w;
+        tailBaseX = lerp(tailBaseX, 0.4, w); tailBaseZ = Math.sin(t * 1.2) * 0.2;
+        eyesClosed = true;
+        if (R.type === 'bellyOk') { bodyRotZ += 0.35 * w; headRotZ -= 0.3 * w; }
+      } else if (R.type === 'ears') {
+        // 耳: ぴくぴくっと動かして頭をぷるぷる
+        earBack = (0.35 + Math.sin(t * 28) * 0.3) * w;
+        headRotY += Math.sin(t * 22) * 0.18 * w;
+      } else if (R.type === 'back') {
+        // 背中: 伸びをしてしっぽをピンと立てる
+        bodyY += 0.05 * w; bodyScaleY += 0.07 * w;
+        bodyRotX -= 0.08 * w;
+        tailBaseX = lerp(tailBaseX, 0.85, w); tail1X = lerp(tail1X, 0.05, w); tail2X = lerp(tail2X, 0.05, w); tail3X = lerp(tail3X, 0.35, w);
+        headRotX += 0.1 * w;
+        eyesClosed = Math.sin(t * 2) > -0.3;
+      } else if (R.type === 'belly') {
+        // お腹: いやがってねこパンチ
+        earBack = 0.9 * w;
+        headRotY += 0.45 * w; headRotX += 0.15 * w;
+        flHipX = lerp(flHipX, -1.1 + Math.sin(t * 18) * 0.45, w); flKneeX = lerp(flKneeX, 0.3, w);
+        bodyZ -= 0.06 * w;
+        tailBaseZ = Math.sin(t * 9) * 0.5 * w;
+      } else if (R.type === 'tail') {
+        // しっぽ: 毛を逆立ててフーッ
+        earBack = 1.0 * w;
+        bodyY += 0.07 * w; bodyScaleY += 0.08 * w;
+        headRotY += 0.9 * w; headRotX += 0.1 * w;
+        tailBaseX = lerp(tailBaseX, 0.95, w); tail1X = lerp(tail1X, 0, w); tail2X = lerp(tail2X, 0, w); tail3X = lerp(tail3X, 0.1, w);
+        tailPuff = 1 + 0.8 * w;
+      } else if (R.type === 'paw') {
+        // 足: 前足をひょいっと上げて首をかしげる
+        flHipX = lerp(flHipX, -0.9, w); flKneeX = lerp(flKneeX, 0.9 + Math.sin(t * 6) * 0.15, w);
+        headRotZ -= 0.35 * w;
+      } else if (R.type === 'tired') {
+        // なですぎ: ぷいっとそっぽを向いて、しっぽをバシバシ
+        bodyRotY -= 0.7 * w; headRotY -= 0.5 * w;
+        earBack = 0.5 * w;
+        tailBaseZ = Math.sin(t * 7) * 0.7 * w;
+      }
+      if (R.t <= 0) cat.reaction = null;
+    }
+    [cat.tail1, cat.tail2, cat.tail3].forEach((tl) => { const v = lerp(tl.scale.x, tailPuff, fastBlend); tl.scale.x = tl.scale.z = v; });
     const twitch = Math.sin(t * 3.1) > 0.96 ? 0.12 : 0;
     cat.earL.rotation.z = lerp(cat.earL.rotation.z, -0.28 - twitch - earBack, fastBlend);
     cat.earR.rotation.z = lerp(cat.earR.rotation.z, 0.28 + earBack, fastBlend);

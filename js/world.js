@@ -212,6 +212,281 @@
     home.add(owner);
 
     const props = { bowl, broom, bag, steps, owner, tower };
+
+    // ------------------------------------------------------------- 散歩の行き先
+    // 行き先ごとに小さな景色を作る（はじめて行ったときに作る）。猫は +z を向いて歩くので、景色を -z へ流す。
+    const walkRoot = new THREE.Group();
+    walkRoot.visible = false;
+    scene.add(walkRoot);
+    const places = {};
+    let curPlace = null;
+    const PLACE_LOOK = {
+      river: { bg: 0xcfe9f7, ground: 0x9cc97a },
+      park: { bg: 0xd8efff, ground: 0xa6d27d },
+      mountain: { bg: 0xc7dff0, ground: 0xb8a47e },
+      recycle: { bg: 0xf3e3c3, ground: 0xd9d2c5 },
+      pharmacy: { bg: 0x2a2342, ground: 0x3e3654 },
+    };
+    function ground(g, color, r = 16) {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(r, 48), std(color, 0.95));
+      m.rotation.x = -Math.PI / 2;
+      m.receiveShadow = true;
+      g.add(m);
+    }
+    function path(g, color, w = 1.1) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 34), std(color, 0.95));
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = 0.006;
+      m.receiveShadow = true;
+      g.add(m);
+    }
+    function roundTree(x, z, s = 1) {
+      const t = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1 * s, 0.14 * s, 0.9 * s, 7), std(0x8b5a2b));
+      trunk.position.y = 0.45 * s;
+      trunk.castShadow = true;
+      t.add(trunk);
+      const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.65 * s, 0), std(0x5d9c4a));
+      leaf.position.y = 1.25 * s;
+      leaf.castShadow = true;
+      t.add(leaf);
+      t.position.set(x, 0, z);
+      return t;
+    }
+    function pineTree(x, z, s = 1) {
+      const t = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07 * s, 0.1 * s, 0.5 * s, 6), std(0x7a4b25));
+      trunk.position.y = 0.25 * s;
+      t.add(trunk);
+      [0, 1, 2].forEach((i) => {
+        const c = new THREE.Mesh(new THREE.ConeGeometry((0.6 - i * 0.15) * s, 0.8 * s, 8), std(0x3f7d4a));
+        c.position.y = (0.75 + i * 0.42) * s;
+        c.castShadow = true;
+        t.add(c);
+      });
+      t.position.set(x, 0, z);
+      return t;
+    }
+    // 流れる景色に入れる（z を -L〜L でくり返す）
+    const SCROLL_L = 9;
+    function scroller(pl, obj) { pl.scroll.push(obj); pl.g.add(obj); return obj; }
+    function shopFront(g, text, wall, signBg, signFg, roof) {
+      const b = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 1.6), std(wall, 0.9));
+      body.position.y = 1.3;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      b.add(body);
+      const r = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.18, 2.0), std(roof, 0.8));
+      r.position.y = 2.68;
+      b.add(r);
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.62), new THREE.MeshBasicMaterial({ map: textTexture(text, { w: 768, h: 140, size: 84, bg: signBg, fg: signFg }) }));
+      sign.position.set(0, 2.15, 0.81);
+      b.add(sign);
+      const door = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.5), std(0x6b4b2e, 0.7));
+      door.position.set(0, 0.75, 0.81);
+      b.add(door);
+      [-1.4, 1.4].forEach((x) => {
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.8), new THREE.MeshStandardMaterial({ color: 0xbfe4ff, roughness: 0.2, emissive: 0x334455, emissiveIntensity: 0.3 }));
+        win.position.set(x, 1.15, 0.81);
+        b.add(win);
+      });
+      b.position.set(0, 0, -2.2);
+      g.add(b);
+      return b;
+    }
+    const BUILD = {
+      river(pl) {
+        const g = pl.g;
+        ground(g, PLACE_LOOK.river.ground);
+        path(g, 0xd9c49a);
+        const water = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 34), new THREE.MeshStandardMaterial({ color: 0x5aa9d6, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.92 }));
+        water.rotation.x = -Math.PI / 2;
+        water.position.set(-2.1, 0.01, 0);
+        g.add(water);
+        const rip = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 });
+        for (let i = 0; i < 14; i++) {
+          const m = new THREE.Mesh(new THREE.RingGeometry(0.08, 0.11, 16), rip);
+          m.rotation.x = -Math.PI / 2;
+          m.position.set(-2.1 + (Math.random() - 0.5) * 2.0, 0.02, -SCROLL_L + (i / 14) * SCROLL_L * 2);
+          m.userData.flow = 0.6;
+          scroller(pl, m);
+        }
+        for (let i = 0; i < 16; i++) {
+          const reed = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.5 + Math.random() * 0.3, 5), std(0x6d8f3a));
+          reed.position.set(-0.75 - Math.random() * 0.15, 0.3, -SCROLL_L + (i / 16) * SCROLL_L * 2);
+          reed.rotation.z = (Math.random() - 0.5) * 0.3;
+          scroller(pl, reed);
+        }
+        for (let i = 0; i < 6; i++) scroller(pl, roundTree(2.2 + Math.random() * 2, -SCROLL_L + (i / 6) * SCROLL_L * 2, 0.9 + Math.random() * 0.4));
+        // ときどき跳ねる魚
+        const fish = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), std(0x9fb4c7, 0.4));
+        fish.scale.set(0.6, 0.6, 1.6);
+        fish.position.set(-2.0, -1, 1.2);
+        g.add(fish);
+        pl.tick = (t) => {
+          const k = (t * 0.45) % 1;
+          fish.visible = k < 0.35;
+          const u = k / 0.35;
+          fish.position.y = Math.sin(u * Math.PI) * 0.55;
+          fish.position.z = 1.6 - u * 1.2;
+          fish.rotation.x = (u - 0.5) * 2.2;
+        };
+      },
+      park(pl) {
+        const g = pl.g;
+        ground(g, PLACE_LOOK.park.ground);
+        path(g, 0xe2cfa6, 1.3);
+        const flowerC = [0xf472b6, 0xfde047, 0xffffff, 0xf87171];
+        for (let i = 0; i < 40; i++) {
+          const f = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), new THREE.MeshBasicMaterial({ color: flowerC[i % 4] }));
+          const sd = i % 2 ? 1 : -1;
+          f.position.set(sd * (0.9 + Math.random() * 3), 0.04, -SCROLL_L + Math.random() * SCROLL_L * 2);
+          scroller(pl, f);
+        }
+        for (let i = 0; i < 8; i++) scroller(pl, roundTree((i % 2 ? 1 : -1) * (2 + Math.random() * 2.5), -SCROLL_L + (i / 8) * SCROLL_L * 2, 0.9 + Math.random() * 0.5));
+        // ベンチ
+        const bench = new THREE.Group();
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.06, 0.35), std(0xb7793f));
+        seat.position.y = 0.42;
+        bench.add(seat);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.3, 0.05), std(0xb7793f));
+        back.position.set(0, 0.65, -0.16);
+        bench.add(back);
+        [-0.5, 0.5].forEach((x) => { const l = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.3), std(0x444444)); l.position.set(x, 0.21, 0); bench.add(l); });
+        bench.position.set(1.4, 0, 2);
+        bench.rotation.y = -Math.PI / 2;
+        scroller(pl, bench);
+        // すべり台
+        const slide = new THREE.Group();
+        const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 2.0), std(0xef4444, 0.5));
+        ramp.position.set(0, 0.6, 0.6);
+        ramp.rotation.x = 0.6;
+        slide.add(ramp);
+        const tw = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.6), std(0xfacc15, 0.6));
+        tw.position.set(0, 0.6, -0.6);
+        slide.add(tw);
+        slide.position.set(-2.4, 0, -4);
+        scroller(pl, slide);
+      },
+      mountain(pl) {
+        const g = pl.g;
+        ground(g, PLACE_LOOK.mountain.ground);
+        path(g, 0x9c8463, 1.0);
+        [[-7, -6, 5], [6, -8, 6], [-3, -11, 7], [9, -3, 4]].forEach(([x, z, h]) => {
+          const m = new THREE.Mesh(new THREE.ConeGeometry(h * 0.8, h, 7), std(0x7f9a6a, 0.95));
+          m.position.set(x, h / 2 - 0.1, z);
+          g.add(m);
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(h * 0.26, h * 0.33, 7), std(0xf8fafc, 0.8));
+          cap.position.set(x, h - h * 0.165 - 0.1, z);
+          g.add(cap);
+        });
+        for (let i = 0; i < 12; i++) scroller(pl, pineTree((i % 2 ? 1 : -1) * (1.4 + Math.random() * 3), -SCROLL_L + (i / 12) * SCROLL_L * 2, 0.9 + Math.random() * 0.6));
+        for (let i = 0; i < 10; i++) {
+          const r = new THREE.Mesh(new THREE.DodecahedronGeometry(0.12 + Math.random() * 0.18, 0), std(0x8d8a86, 0.95));
+          r.position.set((i % 2 ? 1 : -1) * (0.7 + Math.random() * 1.2), 0.08, -SCROLL_L + Math.random() * SCROLL_L * 2);
+          r.castShadow = true;
+          scroller(pl, r);
+        }
+      },
+      recycle(pl) {
+        const g = pl.g;
+        ground(g, PLACE_LOOK.recycle.ground);
+        shopFront(g, 'リサイクルショップ', 0xf5f0e6, '#2f8f83', '#ffffff', 0x8a6f55);
+        // 店先の品物（箱・いす・ランプ）
+        const boxM = std(0xc9a26b);
+        [[-1.6, 0.25, -1.0], [-1.25, 0.2, -0.7], [-1.5, 0.62, -0.95]].forEach(([x, y, z], i) => {
+          const b = new THREE.Mesh(new THREE.BoxGeometry(0.5 - i * 0.05, 0.4, 0.4), boxM);
+          b.position.set(x, y, z);
+          b.castShadow = true;
+          g.add(b);
+        });
+        const chair = new THREE.Group();
+        const st2 = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.05, 0.45), std(0x2f8f83));
+        st2.position.y = 0.45;
+        chair.add(st2);
+        const bk = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.05), std(0x2f8f83));
+        bk.position.set(0, 0.7, -0.2);
+        chair.add(bk);
+        [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]].forEach(([x, z]) => { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 5), std(0x333333)); l.position.set(x, 0.22, z); chair.add(l); });
+        chair.position.set(1.5, 0, -0.9);
+        chair.rotation.y = -0.4;
+        g.add(chair);
+        const tag = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.4), new THREE.MeshBasicMaterial({ map: textTexture('半額！', { w: 256, h: 112, size: 70, bg: '#ef4444' }), side: THREE.DoubleSide }));
+        tag.position.set(1.5, 1.2, -0.85);
+        tag.rotation.y = -0.4;
+        g.add(tag);
+        pl.tick = (t) => { tag.rotation.z = Math.sin(t * 3) * 0.06; };
+      },
+      pharmacy(pl) {
+        const g = pl.g;
+        ground(g, PLACE_LOOK.pharmacy.ground);
+        const b = shopFront(g, '激やば薬屋', 0x4c1d95, '#1a1027', '#a3ff3c', 0x1f1033);
+        // あやしく光るビン
+        const glows = [0xa3ff3c, 0xff3cac, 0x3cd2ff, 0xffe23c];
+        const bottles = [];
+        for (let i = 0; i < 7; i++) {
+          const bt = new THREE.Group();
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.28, 10), new THREE.MeshBasicMaterial({ color: glows[i % 4], transparent: true, opacity: 0.9 }));
+          body.position.y = 0.14;
+          bt.add(body);
+          const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.1, 8), std(0x222222));
+          neck.position.y = 0.33;
+          bt.add(neck);
+          bt.position.set(-1.8 + i * 0.6, i % 2 ? 0 : 0.45, -1.2);
+          if (i % 2 === 0) {
+            const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.45, 0.35), std(0x2a1a3a));
+            shelf.position.set(bt.position.x, 0.22, -1.2);
+            g.add(shelf);
+          }
+          g.add(bt);
+          bottles.push(bt);
+        }
+        const neon = new THREE.PointLight(0xa3ff3c, 0.9, 6);
+        neon.position.set(0, 2.2, -1.0);
+        g.add(neon);
+        const neon2 = new THREE.PointLight(0xff3cac, 0.6, 5);
+        neon2.position.set(-1.5, 0.8, -0.6);
+        g.add(neon2);
+        pl.tick = (t) => {
+          neon.intensity = 0.7 + Math.sin(t * 9) * 0.25 + (Math.sin(t * 23) > 0.9 ? -0.5 : 0);
+          bottles.forEach((bt, i) => (bt.position.y = (i % 2 ? 0 : 0.45) + Math.abs(Math.sin(t * 2 + i)) * 0.04));
+        };
+      },
+    };
+    function placeGroup(id) {
+      if (!places[id]) {
+        const pl = { g: new THREE.Group(), scroll: [], tick: null };
+        BUILD[id](pl);
+        walkRoot.add(pl.g);
+        places[id] = pl;
+      }
+      return places[id];
+    }
+    let walkTime = 1;
+    // 散歩の景色を出す（null で部屋にもどる）
+    function showPlace(id) {
+      curPlace = id && BUILD[id] ? id : null;
+      home.visible = !curPlace && mode === 'home';
+      walkRoot.visible = !!curPlace;
+      for (const k in places) places[k].g.visible = k === curPlace;
+      if (curPlace) {
+        placeGroup(curPlace).g.visible = true;
+        const L = TIME_LOOK[Math.max(0, Math.min(TIME_LOOK.length - 1, walkTime))];
+        const c = new THREE.Color(PLACE_LOOK[curPlace].bg).lerp(new THREE.Color(L.bg), walkTime >= 5 ? 0.6 : 0.12);
+        scene.background.copy(c);
+        scene.fog.color.copy(c);
+        document.body.style.background = '#' + c.getHexString();
+      } else setTime(walkTime);
+    }
+    // 歩いている間、景色を流す
+    function updateWalk(t, dt, moving) {
+      if (!curPlace) return;
+      const pl = places[curPlace];
+      if (moving) pl.scroll.forEach((o) => { o.position.z -= dt * 1.45; if (o.position.z < -SCROLL_L) o.position.z += SCROLL_L * 2; });
+      else pl.scroll.forEach((o) => { if (o.userData.flow) { o.position.z -= dt * o.userData.flow; if (o.position.z < -SCROLL_L) o.position.z += SCROLL_L * 2; } });
+      if (pl.tick) pl.tick(t);
+    }
     function showProps(act) {
       bowl.visible = act === 'eat';
       broom.visible = act === 'clean';
@@ -221,6 +496,7 @@
     }
 
     function setTime(slotIdx) {
+      walkTime = slotIdx;
       const L = TIME_LOOK[Math.max(0, Math.min(TIME_LOOK.length - 1, slotIdx))];
       scene.background.setHex(L.bg);
       scene.fog.color.setHex(L.bg);
@@ -275,8 +551,18 @@
 
     const raycaster = new THREE.Raycaster();
     function hits(x, y, obj) {
+      return !!pick(x, y, obj);
+    }
+    // タップした所にある obj の部品（いちばん手前）。見えない部品は数えない
+    function pick(x, y, obj) {
       raycaster.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
-      return raycaster.intersectObject(obj, true).length > 0;
+      const list = raycaster.intersectObject(obj, true);
+      for (const h of list) {
+        let vis = true;
+        for (let o = h.object; o; o = o.parent) if (!o.visible) { vis = false; break; }
+        if (vis) return h;
+      }
+      return null;
     }
     function toScreen(obj, yOff = 0) {
       const v = new THREE.Vector3();
@@ -442,6 +728,8 @@
 
     function setMode(m) {
       mode = m;
+      curPlace = null;
+      walkRoot.visible = false;
       home.visible = m === 'home';
       if (m === 'home') {
         scene.fog.near = 12;
@@ -479,7 +767,7 @@
 
     return {
       scene, camera, renderer, home, props, showProps, setTime, setMode, updateHomeCamera,
-      setTap: (f) => (onTap = f), hits, toScreen, buildRace, clearRace, laneX, updateRaceCamera, snapRaceCamera,
+      setTap: (f) => (onTap = f), hits, pick, toScreen, showPlace, updateWalk, buildRace, clearRace, laneX, updateRaceCamera, snapRaceCamera,
       get race() { return race; },
       resetHomeLight() { dir.position.set(4, 7, 5); dir.target.position.set(0, 0, 0); },
       render: () => renderer.render(scene, camera),

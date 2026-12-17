@@ -26,7 +26,8 @@
       gear: {}, // 持っている道具・服（id: true）
       wear: { head: null, neck: null, body: null }, // 身につけている服
       bag: { protein: 0, drink: 0, karikari: 0 },
-      buff: { protein: false, karikari: false },
+      buff: { protein: 0, karikari: false }, // protein はあと何回効くか
+      petAt: null, // 最後に好きな場所をなでてもらった時間帯
       sickUntil: null,
       phase: 'train',
       sickCount: 0,
@@ -46,7 +47,16 @@
   }
   const cuteOf = (s) => clamp(s.cute + wearCute(s), 0, B().STAT_MAX);
   // レースに出す能力（服の可愛さこみ）
-  const raceStats = (s) => ({ hpMax: s.hpMax, speed: s.speed, power: s.power, cute: cuteOf(s), bond: s.bond });
+  // 道具のレース本番での効果（倍率をかけ合わせる）
+  function raceMods(s) {
+    const m = { run: 1, dig: 1, climb: 1, push: 1, stamina: 1 };
+    for (const id in s.gear || {}) {
+      const it = s.gear[id] && B().ITEMS[id];
+      if (it && it.race) for (const k in it.race) m[k] *= it.race[k];
+    }
+    return m;
+  }
+  const raceStats = (s) => ({ hpMax: s.hpMax, speed: s.speed, power: s.power, cute: cuteOf(s), bond: s.bond, mods: raceMods(s) });
 
   const slotOf = (s) => B().SLOTS[s.slot];
   const absHour = (day, slotIdx) => (day - 1) * 24 + B().SLOTS[slotIdx].start;
@@ -91,7 +101,7 @@
         if (act === 'walk' && it.walkHp) out.hp += it.walkHp;
       }
       if (act === 'job') out.money = a.moneyBase + Math.floor(cuteOf(s)) * a.moneyPerCute;
-      if (s.buff.protein && ['walk', 'climb', 'fight'].includes(act)) {
+      if (s.buff.protein > 0 && ['walk', 'climb', 'fight'].includes(act)) {
         for (const k of ['hpMax', 'speed', 'power']) if (out.gain[k] > 0) out.gain[k] *= 2;
       }
       // 連続ボーナス
@@ -99,8 +109,11 @@
       const st = b.STREAK;
       const bonus = n >= 3 ? st.bonus3 : n === 2 ? st.bonus2 : 0;
       if (bonus) {
-        for (const k in out.gain) if (out.gain[k] > 0) out.gain[k] += bonus;
-        if (act === 'job') out.money += bonus * 10;
+        // いちばん上がる能力だけにボーナス
+        let main = null;
+        for (const k in out.gain) if (out.gain[k] > 0 && (!main || out.gain[k] > out.gain[main])) main = k;
+        if (main) out.gain[main] += bonus;
+        if (act === 'job') out.money += bonus * 15;
         out.streak = n;
         out.streakBonus = bonus;
       }
@@ -161,6 +174,22 @@
     const before = snapshot(s);
     const notes = [];
 
+    // 散歩の行き先
+    let place = null;
+    if (act === 'walk') {
+      const W = b.WALK;
+      for (const r of W.rare) if (!place && (!r.fromDay || s.day >= r.fromDay) && rng() < r.chance) place = r;
+      if (!place) {
+        const total = W.places.reduce((a, x) => a + x.w, 0);
+        let x = rng() * total;
+        place = W.places[W.places.length - 1];
+        for (const pl of W.places) { x -= pl.w; if (x <= 0) { place = pl; break; } }
+      }
+      for (const k in place.gain || {}) p.gain[k] = (p.gain[k] || 0) + place.gain[k];
+      if (place.hp) p.hp += place.hp;
+      if (s.buff.protein > 0) for (const k of ['hpMax', 'power', 'speed']) if (place.gain && place.gain[k] > 0) p.gain[k] += place.gain[k];
+    }
+
     // 飽き（同じ行動を続けすぎたとき）
     let bored = false;
     if (rng() < boredChance(s, act)) {
@@ -188,7 +217,7 @@
     s.bond = clamp(s.bond + p.bond, 0, 100);
 
     if (act === 'eat' && s.buff.karikari) { s.buff.karikari = false; s.hp = s.hpMax; notes.push('高級カリカリで元気いっぱい！'); }
-    if (['walk', 'climb', 'fight'].includes(act) && s.buff.protein) { s.buff.protein = false; notes.push('筋肉サプリが効いた！'); }
+    if (['walk', 'climb', 'fight'].includes(act) && s.buff.protein > 0) { s.buff.protein = Math.max(0, s.buff.protein - 1); notes.push('筋肉サプリが効いた！'); }
 
     // ちょっとしたハプニング
     if (act === 'climb' && rng() < 0.1) { s.hp -= 2; notes.push('足をすべらせて、ちょっと痛かった…'); }
@@ -225,7 +254,7 @@
     s.history.push({ day: dayBefore, slot: slotBefore, act, sick: !!sick, bored });
     // 新しい時間帯のランダムな出来事
     const event = rollEvent(s, rng);
-    return { ok: true, act, before, mid, after, grown, notes, sick, bored, events, event, openShop: act === 'shop' };
+    return { ok: true, act, before, mid, after, grown, notes, sick, bored, events, event, openShop: act === 'shop', place: place && { id: place.id, name: place.name, shop: place.shop || null } };
   }
 
   // 条件を満たす枠まで時間を進める（朝のイベントも処理）
@@ -256,12 +285,23 @@
     return { hp: s.hp, hpMax: s.hpMax, speed: s.speed, power: s.power, cute: s.cute, clean: s.clean, money: s.money, bond: s.bond };
   }
 
-  function buy(s, id) {
+  // 値段（where: 'shop' ふつうのお店 / 'recycle' リサイクルショップ / 'pharmacy' 激やば薬屋）
+  function priceOf(id, where) {
+    const b = B();
+    if (where === 'pharmacy') return b.PHARMACY[id] ? b.PHARMACY[id].price : Infinity;
+    const it = b.ITEMS[id];
+    if (!it) return Infinity;
+    return where === 'recycle' ? Math.floor(it.price * b.RECYCLE_RATE) : it.price;
+  }
+
+  function buy(s, id, where = 'shop') {
+    if (where === 'pharmacy') return buyPharmacy(s, id);
     const it = B().ITEMS[id];
     if (!it) return { ok: false, why: '?' };
     if (it.kind !== 'use' && s.gear[id]) return { ok: false, why: 'もう持っている' };
-    if (s.money < it.price) return { ok: false, why: 'お金が足りない' };
-    s.money -= it.price;
+    const price = priceOf(id, where);
+    if (s.money < price) return { ok: false, why: 'お金が足りない' };
+    s.money -= price;
     if (it.kind === 'use') s.bag[id] = (s.bag[id] || 0) + 1;
     else s.gear[id] = true;
     // 服は、その場所が空いているか今よりかわいければすぐ着る
@@ -270,6 +310,31 @@
       if (!cur || cur.cute < it.cute) s.wear[it.slot] = id;
     }
     return { ok: true };
+  }
+
+  // 激やば薬屋のサプリ（その場で飲む。伸びにくさに関係なく上がる）
+  function buyPharmacy(s, id) {
+    const b = B();
+    const it = b.PHARMACY[id];
+    if (!it) return { ok: false, why: '?' };
+    if (s.money < it.price) return { ok: false, why: 'お金が足りない' };
+    s.money -= it.price;
+    const before = snapshot(s);
+    for (const k in it.eff) {
+      s[k] = clamp(s[k] + it.eff[k], 0, b.STAT_MAX);
+      if (k === 'hpMax') s.hp = Math.min(s.hp + it.eff[k], s.hpMax);
+    }
+    return { ok: true, before, after: snapshot(s) };
+  }
+
+  // なでる。好きな場所なら、その時間帯に1回だけなつき度が少し上がる
+  function pet(s, like) {
+    if (!s || s.phase !== 'train' || !like) return 0;
+    const key = `${s.day}-${s.slot}`;
+    if (s.petAt === key) return 0;
+    s.petAt = key;
+    s.bond = clamp(s.bond + B().PET.bondLike, 0, 100);
+    return B().PET.bondLike;
   }
 
   // 服を着る・ぬぐ
@@ -291,8 +356,8 @@
       if (s.hp >= s.hpMax) return { ok: false, why: '体力はまんタン' };
       s.hp = Math.min(s.hpMax, s.hp + 8);
     } else if (id === 'protein') {
-      if (s.buff.protein) return { ok: false, why: 'もう効いている' };
-      s.buff.protein = true;
+      if (s.buff.protein > 0) return { ok: false, why: 'もう効いている' };
+      s.buff.protein = B().PROTEIN_USES;
     } else if (id === 'karikari') {
       if (s.buff.karikari) return { ok: false, why: 'もう用意してある' };
       s.buff.karikari = true;
@@ -327,6 +392,11 @@
       this.stamina = this.staminaMax;
       this.carry = null; // 人間に運ばれている途中
       this.carryDist = 1 + (r.humanCarryMax - 1) * (stats.cute / B().STAT_MAX);
+      this.mods = Object.assign({ run: 1, dig: 1, climb: 1, push: 1, stamina: 1 }, stats.mods || {});
+      this.staminaMax *= this.mods.stamina;
+      this.stamina = this.staminaMax;
+      this.lastSide = null; // 左右交互タップ: 最後に押した側
+      this.dashT = 0; // タップでためたダッシュの残り秒数
       this.done = false;
       this.mode = 'run'; // 描画用: run / dig / climb / carried / push / done
       this.lastSpeed = 0;
@@ -336,7 +406,7 @@
     get tired() { return this.stamina <= 0; }
     runSpeed(dash) {
       const r = this.r;
-      let v = r.runBase + this.st.speed * r.runPerSpeed;
+      let v = (r.runBase + this.st.speed * r.runPerSpeed) * this.mods.run;
       if (dash && !this.tired) v *= r.dashMult;
       if (this.tired) v *= r.tiredMult;
       if (this.segment && this.segment.cheer) v *= 1 + r.cheerMax * (this.st.bond / 100);
@@ -356,25 +426,39 @@
     dig() {
       const sg = this.segment;
       if (this.done || !sg || sg.type !== 'dig') return 0;
-      const amt = this.r.digBase + this.st.power * this.r.digPerPower;
+      const amt = (this.r.digBase + this.st.power * this.r.digPerPower) * this.mods.dig;
       this.prog += amt;
       this.drain(this.r.digDrain);
       if (this.prog >= sg.need) this.next();
       return amt;
+    }
+    // 左右交互のタップ。同じ側を続けて押しても効かない。
+    // 穴掘りでは1回掘る。走る・登る・岩おしではダッシュが少し続く。
+    tap(side) {
+      if (this.done || this.carry) return { ignored: true };
+      if (side === this.lastSide) return { miss: true };
+      this.lastSide = side;
+      const sg = this.segment;
+      if (sg.type === 'dig') return { dig: this.dig() };
+      this.dashT = Math.min(this.r.tapDashMax, this.dashT + this.r.tapDash);
+      return { dash: true };
     }
     step(dt, input = {}) {
       if (this.done) return;
       this.t += dt;
       const sg = this.segment;
       const r = this.r;
+      const dash = !!input.dash || this.dashT > 0;
+      this.dashT = Math.max(0, this.dashT - dt);
+      const dashing = dash && !this.tired;
       if (sg.type === 'run' || (sg.type === 'human' && !this.carry)) {
-        const v = this.runSpeed(input.dash);
+        const v = this.runSpeed(dash);
         this.lastSpeed = v;
         const move = Math.min(v * dt, sg.len - this.prog);
         this.prog += move;
         this.z += move;
         this.y = 0;
-        this.drain((input.dash && !this.tired ? r.dashDrain : r.staminaDrain) * dt);
+        this.drain((dashing ? r.dashDrain : r.staminaDrain) * dt);
         this.mode = 'run';
         if (this.prog >= sg.len - 1e-6) this.next();
       } else if (sg.type === 'human' && this.carry) {
@@ -396,21 +480,23 @@
           while (input._acc >= 1 && this.segment && this.segment.type === 'dig') { input._acc -= 1; this.dig(); }
         }
       } else if (sg.type === 'push') {
-        let v = r.pushBase + this.st.power * r.pushPerPower;
+        let v = (r.pushBase + this.st.power * r.pushPerPower) * this.mods.push;
+        if (dashing) v *= r.dashMult;
         if (this.tired) v *= r.tiredMult;
         const move = Math.min(v * dt, sg.len - this.prog);
         this.prog += move;
         this.z += move;
-        this.drain(r.staminaDrain * dt);
+        this.drain((dashing ? r.dashDrain : r.staminaDrain) * dt);
         this.mode = 'push';
         this.lastSpeed = v;
         if (this.prog >= sg.len - 1e-6) this.next();
       } else if (sg.type === 'climb') {
-        let rate = r.climbBase + this.st.speed * r.climbPerSpeed + this.st.power * r.climbPerPower;
+        let rate = (r.climbBase + this.st.speed * r.climbPerSpeed + this.st.power * r.climbPerPower) * this.mods.climb;
+        if (dashing) rate *= r.dashMult;
         if (this.tired) rate *= r.tiredMult;
         this.prog += rate * dt;
         this.y = Math.min(sg.h, this.prog);
-        this.drain(r.staminaDrain * dt);
+        this.drain((dashing ? r.dashDrain : r.staminaDrain) * dt);
         this.mode = 'climb';
         this.lastSpeed = rate;
         if (this.prog >= sg.h) { this.z += 0.6; this.y = 0; this.next(); }
@@ -430,10 +516,16 @@
   }
 
   // ライバルの走り。ダッシュの使い方と連打の速さを少しだけばらつかせる。
+  // ライバルのレース用の能力（持ってきた道具の効果こみ）
+  function rivalStats(r) {
+    const gear = {};
+    (r.gear || []).forEach((id) => (gear[id] = true));
+    return Object.assign({}, r.stats, { mods: raceMods({ gear }) });
+  }
   function makeRivals(rng = Math.random) {
     return B().RACE.rivals.map((r, i) => ({
       ...r,
-      sim: new RaceSim(r.stats),
+      sim: new RaceSim(rivalStats(r)),
       input: { dash: false, autoDig: 6.5 + rng() * 2.5 },
       dashAt: 0.3 + rng() * 0.15,
       lane: i,
@@ -449,6 +541,6 @@
     return { place: rivalTimes.length + 1 - beaten, of: rivalTimes.length + 1 };
   }
 
-  NR.Game = { STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
+  NR.Game = { STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
   if (typeof module !== 'undefined') module.exports = NR;
 })();
