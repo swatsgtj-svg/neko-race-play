@@ -563,6 +563,27 @@
       this.dashT = Math.min(this.r.tapDashMax, this.dashT + this.r.tapDash);
       return { dash: true };
     }
+    // AUTO: 左右交互のタップを自動でする。穴掘りでは掘り続け、それ以外はスタミナに余裕があるときだけダッシュ。
+    // 返り値はこのフレームで押した側の配列（画面の演出用）
+    autoTap(dt) {
+      const out = [];
+      if (this.done || this.carry) { this._autoAcc = 0; return out; }
+      const r = this.r;
+      if (this.autoDashAt == null) this.autoDashAt = RaceSim.bestAutoDashAt(this.st);
+      // 穴掘りゾーンに入ったら少しだけ待ってから掘りはじめる
+      if (this.segment.type === 'dig' && this._autoSeg !== this.seg) { this._autoSeg = this.seg; this._autoWait = r.autoDigDelay || 0; }
+      if (this._autoWait > 0) { this._autoWait -= dt; this._autoAcc = 0; return out; }
+      this._autoAcc = (this._autoAcc || 0) + dt * (r.autoRate || 8);
+      while (this._autoAcc >= 1 && !this.done && !this.carry) {
+        this._autoAcc -= 1;
+        const sg = this.segment;
+        if (sg.type !== 'dig' && this.stamina <= this.staminaMax * this.autoDashAt) continue;
+        const side = this.lastSide === 'L' ? 'R' : 'L';
+        const res = this.tap(side);
+        if (!res.ignored && !res.miss) out.push({ side, dig: res.dig !== undefined });
+      }
+      return out;
+    }
     step(dt, input = {}) {
       if (this.done) return;
       this.t += dt;
@@ -622,12 +643,25 @@
         if (this.prog >= sg.h) { this.z += 0.6; this.y = 0; this.next(); }
       }
     }
+    // AUTO のダッシュのしかた: このねこで一番速くゴールできるスタミナの残し方を選ぶ
+    static bestAutoDashAt(stats) {
+      const list = [].concat(B().RACE.autoDashAt != null ? B().RACE.autoDashAt : 0.35);
+      if (list.length === 1) return list[0];
+      let best = list[0], bt = Infinity;
+      for (const d of list) {
+        const t = RaceSim.simulate(stats, { auto: true, autoDashAt: d });
+        if (t < bt - 1e-9) { bt = t; best = d; }
+      }
+      return best;
+    }
     // 自動で最後まで走らせたときのタイム（テスト・目安用）
     static simulate(stats, opts = {}) {
       const sim = new RaceSim(stats);
+      if (opts.auto) sim.autoDashAt = opts.autoDashAt != null ? opts.autoDashAt : RaceSim.bestAutoDashAt(stats);
       const input = { dash: false, autoDig: opts.tapRate || 6 };
       const dt = 1 / 60;
       while (!sim.done && sim.t < 600) {
+        if (opts.auto) { sim.autoTap(dt); sim.step(dt, {}); continue; }
         input.dash = !!opts.dash && sim.stamina > sim.staminaMax * (opts.dashAt || 0.35);
         sim.step(dt, input);
       }

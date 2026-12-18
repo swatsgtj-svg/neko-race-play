@@ -27,6 +27,7 @@
       of: o.of || 8,
       tryNo: o.tryNo || 1, // 同じねこで何回目のレースか
       stats: o.stats || null,
+      auto: !!o.auto, // AUTO を使ったレース（この端末の記録だけに残す）
       at: new Date().toISOString(),
     };
   }

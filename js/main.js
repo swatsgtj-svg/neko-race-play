@@ -958,11 +958,13 @@
       `<p><b>${esc(st.name)}</b>の最終ステータス：体力MAX ${Math.floor(st.hpMax)}・速さ ${Math.floor(st.speed)}・強さ ${Math.floor(st.power)}・可愛さ ${Math.floor(G.cuteOf(st))}・なつき度 ${Math.floor(st.bond)}</p>
       <p class="small">コース：スタート直線 → <b>穴掘り</b>（連打。強さが高いほど1回でたくさん掘れる）→ <b>塀のぼり</b>（速さ・強さ）→ <b>人間エリア</b>（可愛いほど抱っこで運んでもらえる）→ <b>岩おし</b>（強さ）→ ゴール前の直線（飼い主さんの応援で、なつき度が高いほど速くなる）</p>
       <p class="small"><b>左右のボタンを交互にタップ！</b> 穴掘りでは1回ごとに掘れる。走る・登る・岩おしでは、交互にタップしている間ダッシュする（同じ側を続けて押しても効かない）。ダッシュはスタミナ（体力MAXで決まる）を多く使い、使い切ると遅くなる。</p>
+      <p class="small"><b>AUTO</b> ボタンをオンにすると、タップしなくても自動で走ります（手で上手に連打するより少しおそくなります）。レースの途中でも切りかえられます。</p>
       <div class="rival-list">${rivals}</div>`,
       [{ label: 'スタート！', primary: true }]);
     await countdown();
     race.running = true;
     race.start = performance.now();
+    if (race.auto) race.usedAuto = true;
     setPadsEnabled(true);
   }
 
@@ -970,6 +972,7 @@
     world.setMode('race');
     const st = state;
     const sim = new G.RaceSim(G.raceStats(st));
+    sim.autoDashAt = G.RaceSim.bestAutoDashAt(G.raceStats(st)); // AUTO 用（途中で切りかえても止まらないよう先に決めておく）
     const rivals = G.makeRivals();
     const r3 = world.buildRace(sim.segs, sim.finishZ, 8);
     setCat(st.pattern);
@@ -983,7 +986,8 @@
       rv.cat.root.position.set(world.laneX(rv.lane), 0, 0);
       r3.g.add(rv.cat.root);
     });
-    race = { sim, rivals, r3, running: false, done: false, tiredShown: false, segShown: -1, finishedAt: null, resultShown: false };
+    race = { sim, rivals, r3, running: false, done: false, tiredShown: false, segShown: -1, finishedAt: null, resultShown: false, auto: getAuto(), usedAuto: false };
+    showAuto();
     world.snapRaceCamera(cat.root.position);
     // 進み具合のバー
     $('r-track').innerHTML = '<span class="goal">GOAL</span>' + rivals.map((rv, i) => `<span class="dot" id="dot-${i}" style="background:${dotColor(rv.pattern)}"></span>`).join('') + `<span class="dot me" id="dot-me" style="background:${dotColor(st.pattern)}"></span>`;
@@ -1010,9 +1014,9 @@
     race.rivals.forEach((rv, i) => ($(`dot-${i}`).style.left = `${Math.min(100, (rv.sim.z / rv.sim.finishZ) * 100)}%`));
     const dig = !sim.done && sim.segment.type === 'dig';
     const carried = !sim.done && !!sim.carry;
-    const hint = sim.done ? 'ゴール！' : dig ? '左右交互に連打で掘る！' : carried ? '抱っこで運ばれ中…' : sim.dashT > 0 && !sim.tired ? 'ダッシュ中！ 交互にタップ' : '左右交互にタップでダッシュ';
+    const hint = sim.done ? 'ゴール！' : race.auto ? (carried ? '抱っこで運ばれ中…' : 'AUTOで走っています（ボタンでオフ）') : dig ? '左右交互に連打で掘る！' : carried ? '抱っこで運ばれ中…' : sim.dashT > 0 && !sim.tired ? 'ダッシュ中！ 交互にタップ' : '左右交互にタップでダッシュ';
     if ($('r-hint').textContent !== hint) $('r-hint').textContent = hint;
-    const want = sim.done || carried ? null : sim.lastSide === 'L' ? 'R' : sim.lastSide === 'R' ? 'L' : 'both';
+    const want = sim.done || carried || race.auto ? null : sim.lastSide === 'L' ? 'R' : sim.lastSide === 'R' ? 'L' : 'both';
     $('pad-l').classList.toggle('next', want === 'L' || want === 'both');
     $('pad-r').classList.toggle('next', want === 'R' || want === 'both');
     $('race').classList.toggle('dashing', sim.dashT > 0 && !sim.tired && !dig);
@@ -1022,10 +1026,43 @@
   function raceMsg(t) { $('r-msg').textContent = t; }
 
   // 左右交互のタップ
-  function setPadsEnabled(on) { ['pad-l', 'pad-r'].forEach((id) => ($(id).disabled = !on)); }
+  let padsOn = false;
+  function setPadsEnabled(on) { padsOn = on; ['pad-l', 'pad-r'].forEach((id) => ($(id).disabled = !on || !!(race && race.auto))); }
+  // AUTO（左右のタップを自動でする）。オンにしている間は手のタップは使えない。前回の設定を覚えておく
+  const AUTO_KEY = 'neko_race_auto_v1';
+  function getAuto() { try { return localStorage.getItem(AUTO_KEY) === '1'; } catch (_) { return false; } }
+  function showAuto() {
+    const on = !!(race && race.auto);
+    const b = $('btn-auto');
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.textContent = on ? 'AUTO オン' : 'AUTO オフ';
+    $('race').classList.toggle('auto-on', on);
+    setPadsEnabled(padsOn);
+  }
+  $('btn-auto').addEventListener('click', (e) => {
+    e.preventDefault();
+    if (!race || race.sim.done) return;
+    race.auto = !race.auto;
+    if (race.auto && race.running === true) race.usedAuto = true;
+    try { localStorage.setItem(AUTO_KEY, race.auto ? '1' : '0'); } catch (_) {}
+    SFX.tick(race.auto);
+    showAuto();
+  });
+  function tapFx(side, res) {
+    const el = $(side === 'L' ? 'pad-l' : 'pad-r');
+    el.classList.remove('hit', 'miss');
+    void el.offsetWidth;
+    el.classList.add('hit');
+    if (res.dig) {
+      thud();
+      const p = world.toScreen(cat.headGroup, 0.2);
+      pop('ザクッ', p.x + (Math.random() - 0.5) * 60, p.y - 10, '#ffe2b8');
+    } else SFX.tick(side === 'R');
+  }
   function padTap(side, e) {
     if (e) e.preventDefault();
-    if (!race || race.running !== true || race.sim.done) return;
+    if (!race || race.running !== true || race.sim.done || race.auto) return;
     const res = race.sim.tap(side);
     const el = $(side === 'L' ? 'pad-l' : 'pad-r');
     el.classList.remove('hit', 'miss');
@@ -1091,6 +1128,7 @@
   function tickRace(t, dt) {
     const { sim, rivals, r3 } = race;
     if (race.running) {
+      if (race.running === true && race.auto) sim.autoTap(dt).forEach((a) => tapFx(a.side, a));
       sim.step(dt, {});
       rivals.forEach((rv) => { if (!rv.sim.done) G.stepRival(rv, dt); });
       // メッセージ
@@ -1148,7 +1186,7 @@
   const REC_STATS = [['hpMax', '体力MAX'], ['speed', '速さ'], ['power', '強さ'], ['cute', '可愛さ'], ['clean', '清潔感'], ['bond', 'なつき度']];
   function recDetailHtml(o) {
     const pat = NR.PATTERNS[o.pattern] ? NR.PATTERNS[o.pattern].name : '';
-    const head = `<div class="rec-head">${esc(o.name)}${pat ? `（${esc(pat)}）` : ''}${o.place ? `・レース${o.place}位` : ''}</div>`;
+    const head = `<div class="rec-head">${esc(o.name)}${pat ? `（${esc(pat)}）` : ''}${o.place ? `・レース${o.place}位` : ''}${o.auto ? ' <span class="tag auto">AUTO</span>' : ''}</div>`;
     if (!o.stats) return `${head}<p class="small muted">この記録にはステータスが残っていません。</p>`;
     return `${head}<div class="rec-stats">${REC_STATS.map(([k, l]) => `<span><i>${l}</i><b>${o.stats[k] == null ? '−' : Math.floor(o.stats[k])}</b></span>`).join('')}</div>`;
   }
@@ -1168,7 +1206,7 @@
     const top = S.topOf(list, 10);
     let onlineList = [];
     const localHtml = list.length
-      ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>ねこ</th><th>日付</th></tr>${top.map((r, i) => `<tr class="tap" data-rec="l${i}"><td>${i + 1}</td><td><b>${r.time.toFixed(2)}秒</b></td><td>${esc(r.name)}</td><td>${fmtDate(r.at)}</td></tr>`).join('')}</table><p class="small muted">これまでのレース ${list.length}回</p>`
+      ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>ねこ</th><th>日付</th></tr>${top.map((r, i) => `<tr class="tap" data-rec="l${i}"><td>${i + 1}</td><td><b>${r.time.toFixed(2)}秒</b>${r.auto ? ' <span class="tag auto">AUTO</span>' : ''}</td><td>${esc(r.name)}</td><td>${fmtDate(r.at)}</td></tr>`).join('')}</table><p class="small muted">これまでのレース ${list.length}回</p>`
       : '<p class="small muted">まだ記録がありません。レースを走ると、ここに残ります。</p>';
     const online = S.onlineReady();
     modal('きろく', `<h3 class="sec">この端末の記録</h3>${localHtml}${online ? '<h3 class="sec">みんなのランキング</h3><div id="online-rank"><p class="small muted">読みこみ中…</p></div>' : ''}<p class="small muted">レースのタイムが速い順にならびます。行をタッチすると、そのときのステータスが見られます</p>`, [{ label: 'とじる', primary: true }]);
@@ -1205,7 +1243,7 @@
     if (newBest) setBest(sim.t);
     state.raceTries = (state.raceTries || 0) + 1;
     const rec = S.makeRecord({
-      name: state.name, pattern: state.pattern, time: sim.t, place, of: rows.length, tryNo: state.raceTries,
+      name: state.name, pattern: state.pattern, time: sim.t, place, of: rows.length, tryNo: state.raceTries, auto: race.usedAuto,
       stats: { hpMax: Math.round(state.hpMax), speed: Math.round(state.speed), power: Math.round(state.power), cute: Math.round(G.cuteOf(state)), clean: Math.round(state.clean), bond: Math.round(state.bond) },
     });
     const loc = S.addLocal(rec);
@@ -1222,7 +1260,7 @@
     const btns = [{ label: 'もう一度走る', value: 'again' }, { label: '新しく育てる', primary: true, value: 'new' }];
     if (S.onlineReady()) btns.unshift({ label: 'ランキングに送る', keep: true, onClick: () => sendScore(rec, () => sent, (v) => (sent = v)) });
     const res = await modal(head,
-      `<div class="big-result">${sim.t.toFixed(2)}秒</div>${scoreLine}<p class="small muted">${newBest ? 'じぶん新記録！' : `じぶんの最高記録 ${best.toFixed(2)}秒`}</p>${table}${sendBox}`,
+      `<div class="big-result">${sim.t.toFixed(2)}秒</div>${race.usedAuto ? '<p class="small muted"><span class="tag auto">AUTO</span> を使ったレース</p>' : ''}${scoreLine}<p class="small muted">${newBest ? 'じぶん新記録！' : `じぶんの最高記録 ${best.toFixed(2)}秒`}</p>${table}${sendBox}`,
       btns);
     if (res === 'again') { state.phase = 'race'; save(); raceIntro(); }
     else { try { localStorage.removeItem(SAVE_KEY); } catch (_) {} goTitle(); }

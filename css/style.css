@@ -105,6 +105,10 @@ input { font: inherit; font-size: 17px; font-weight: 700; padding: 10px 12px; bo
 .pad.hit { animation: padhit 0.12s ease-out; }
 .pad.miss { animation: padmiss 0.25s ease-out; background: #9ca3af; box-shadow: 0 6px 0 #6b7280; }
 .pad:disabled { opacity: 0.35; }
+.auto-btn { pointer-events: auto; font: inherit; font-weight: 800; font-size: 15px; letter-spacing: 0.04em; color: var(--accent-dark); background: #fff; border: 2px solid var(--accent); border-radius: 999px; padding: 6px 18px; margin-bottom: 8px; cursor: pointer; }
+.auto-btn.on { color: #fff; background: #2f8fd6; border-color: #1f6aa3; box-shadow: 0 0 0 3px rgba(47,143,214,0.3); }
+.auto-on .pad { opacity: 0.25; }
+.tag.auto { background: #2f8fd6; color: #fff; }
 .digging .pad { background: #8d5a2b; box-shadow: 0 6px 0 #5e3a19; }
 .dashing .pad.next { background: #2f8fd6; box-shadow: 0 6px 0 #1f6aa3; }
 @keyframes padhit { from { transform: translateY(5px) scale(0.97); } to { transform: none; } }
