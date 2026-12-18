@@ -502,6 +502,7 @@
     const buffs = [];
     if (s.buff.protein > 0) buffs.push(`サプリ効果 あと${s.buff.protein}回`);
     if (s.buff.karikari) buffs.push('カリカリ用意済み');
+    if (s.loveUntil != null) buffs.unshift('恋わずらい中（散歩しかできない）');
     $('streak').textContent = [sk, ...buffs].filter(Boolean).join('・');
     cat.setBuild(s.power);
     cat.setGear(s.gear, s.wear);
@@ -578,6 +579,12 @@
     const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : '';
     await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
     if (r.perks && r.perks.length) await perkModals(r.perks);
+    if (r.love) {
+      renderTrain();
+      chime([659.25, 830.61, 987.77, 1318.5]);
+      pose = 'stand';
+      await modal('イケメン猫に出会った…！', `<p>${act === 'shop' ? 'お店に向かう道で' : '散歩の途中で'}、つやつやの毛並みのイケメン猫とばったり目が合った。</p><p>…胸がどきどきして止まらない。<b>恋に落ちてしまった！</b></p><p>しばらくはイケメン猫のことで頭がいっぱいで、散歩のことしか考えられない…夜もなかなか眠れなそう。</p>`, [{ label: 'どきどき…', primary: true }]);
+    }
 
     // お店に寄るときは、その時間帯の出来事（お金を拾う など）を先に見せてからお店へ
     const showEvent = async (ev) => {
@@ -612,6 +619,11 @@
       await modal('クレーマーに当たった…', `<p>店長として、お客さんのきびしいクレームに長いあいだ対応した…。心がくたくたになってしまった。</p><p>半日ゆっくり休みます。<b>${esc(resume)}</b> から再開。</p>`, [{ label: 'つかれた…', primary: true }]);
     }
     for (const ev of fin.events) {
+      if (ev.type === 'loveEnd') {
+        renderTrain();
+        chime([523.25, 440, 392]);
+        await modal('恋の熱がさめた', '<p>イケメン猫のことで頭がいっぱいだったけど、やっと落ち着いてきた。</p><p>今日からまた、いろんなことができそう！</p>', [{ label: 'よし', primary: true }]);
+      }
       if (ev.type === 'morning') {
         renderTrain();
         await modal(`${G.dayLabel({ day: ev.day })}の朝`, `<p>おはよう！今日もがんばろう。</p>${ev.pocket ? `<p>飼い主さんからおこづかい <b>${ev.pocket}円</b></p>` : ''}${ev.goods ? `<p>グッズの売り上げ <b>${ev.goods}円</b></p>` : ''}${ev.day === B.DAYS ? '<p><b>明日はいよいよレース本番！</b></p>' : ''}`);
@@ -823,8 +835,10 @@
           <p class="small muted">所持金 <b>${state.money}円</b>。買うとその場で飲みます。</p>
           <div class="items">${B.PHARMACY_ORDER.map((id) => {
             const it = B.PHARMACY[id];
-            const can = !sold.has(id) && state.money >= it.price;
-            return `<div class="item yaba"><b>${it.name}${sold.has(id) ? '<span class="tag">売り切れ</span>' : ''}</b><span class="d">${it.desc}</span><button class="btn ${can ? 'primary' : ''}" data-ph="${id}" ${can ? '' : 'disabled'}>${it.price}円</button></div>`;
+            const out = sold.has(id) || G.soldOut(state, id);
+            const left = it.limit ? it.limit - ((state.bought || {})[id] || 0) : null;
+            const can = !out && state.money >= it.price;
+            return `<div class="item yaba"><b>${it.name}${out ? '<span class="tag">売り切れ</span>' : left != null ? `<span class="tag">のこり${left}個</span>` : ''}</b><span class="d">${it.desc}</span><button class="btn ${can ? 'primary' : ''}" data-ph="${id}" ${can ? '' : 'disabled'}>${it.price}円</button></div>`;
           }).join('')}</div>`;
       };
       $('m-title').textContent = '激やば薬屋';

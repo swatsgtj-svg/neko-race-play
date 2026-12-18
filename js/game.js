@@ -35,6 +35,8 @@
       phase: 'train',
       sickCount: 0,
       jobCount: 0, // バイトをした回数（ごほうびに使う）
+      loveUntil: null, // イケメン猫に恋をしている間（この時刻まで。ゲーム開始からの通し時間）
+      loveCount: 0,
       manager: false, // 店長になった
       goods: false, // グッズが売られている
       history: [],
@@ -77,6 +79,11 @@
     if (slot.sleepOnly && act !== 'sleep') return { ok: false, why: 'もう寝る時間' };
     if (slot.night && act !== 'sleep' && s.hp < B().NIGHT_MIN_HP)
       return { ok: false, why: `体力${B().NIGHT_MIN_HP}以上で夜ふかしOK` };
+    // 恋をしている間は散歩だけ。散歩ができない時間（深夜・体力が足りない夜ふかし）は寝られる
+    if (s.loveUntil != null && act !== 'walk') {
+      const walkOk = !slot.sleepOnly && !(slot.night && s.hp < B().NIGHT_MIN_HP);
+      if (!(act === 'sleep' && !walkOk)) return { ok: false, why: '恋わずらい中' };
+    }
     return { ok: true, why: '' };
   }
 
@@ -91,6 +98,7 @@
       const slot = slotOf(s);
       const rate = slot.night ? a.hpRateNight : slot.sleepOnly ? a.hpRateLate : a.hpRate;
       out.hp = Math.round(s.hpMax * rate);
+      if (s.loveUntil != null && b.LOVE) out.hp = Math.round(out.hp * b.LOVE.sleepMult); // 恋をしていると眠れない
     } else if (act === 'eat') {
       out.hp = Math.max(a.hpMin, Math.round(s.hpMax * a.hpRate));
       out.bond = a.bond;
@@ -257,6 +265,19 @@
     if (act === 'climb' && rng() < 0.1) { s.hp -= 2; notes.push('足をすべらせて、ちょっと痛かった…'); }
     if (act === 'job' && rng() < (b.ACTIONS.job.tipChance || 0.15)) { s.money += b.ACTIONS.job.tip || 20; s.bond = clamp(s.bond + 2, 0, 100); notes.push('常連さんからチップをもらった！'); }
 
+    // 恋をしている間は眠れない
+    if (act === 'sleep' && s.loveUntil != null) notes.push('イケメン猫のことを考えて、なかなか眠れなかった…あまり休めなかった');
+    // 恋をしている間の散歩
+    if (act === 'walk' && s.loveUntil != null) notes.push('イケメン猫に会えないかと、ついふらふら歩いてしまった');
+    // イケメン猫に出会って恋に落ちる（散歩・ショッピングで外に出たとき）
+    const lv = b.LOVE;
+    let love = false;
+    if (lv && lv.acts.includes(act) && s.loveUntil == null && (s.loveCount || 0) < lv.maxTimes && cuteOf(s) >= lv.minCute && rng() < lv.chance) {
+      love = true;
+      s.loveCount = (s.loveCount || 0) + 1;
+      s.loveUntil = (s.day - 1) * 24 + b.SLOTS[s.slot].end + lv.hours;
+    }
+
     // バイトを続けたごほうび（店長になる前のバイトかどうかを先に覚えておく）
     const wasManager = !!s.manager;
     const perks = act === 'job' ? jobPerks(s) : [];
@@ -282,7 +303,7 @@
     const stop = shopTrip || !!brawl;
     s.pending = { act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null, claim };
     const event = shopTrip ? rollEvent(s, rng) : null;
-    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, claim, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
+    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, claim, love, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
     if (stop && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
     if (brawl) res.brawlResult = resolveBrawl(s, rng() < b.BRAWL.autoWinRate);
     const fin = finishAction(s, rng, !shopTrip);
@@ -377,6 +398,8 @@
         if (s.day > b.DAYS) { s.phase = 'race'; events.push({ type: 'raceDay' }); return; }
         events.push(morning(s));
       }
+      // 恋がさめる
+      if (s.loveUntil != null && absHour(s.day, s.slot) >= s.loveUntil) { s.loveUntil = null; events.push({ type: 'loveEnd' }); }
       if (done(s.day, s.slot)) return;
     }
   }
@@ -422,9 +445,9 @@
     return where === 'recycle' ? Math.floor(it.price * b.RECYCLE_RATE) : it.price;
   }
 
-  // 数に限りのある品（またたびドリンク）が売り切れか。ふつうのお店とリサイクルショップで合わせて数える
+  // 数に限りのある品（消耗品と激やば薬屋のサプリ）が売り切れか。ふつうのお店とリサイクルショップで合わせて数える
   function soldOut(s, id) {
-    const it = B().ITEMS[id];
+    const it = B().ITEMS[id] || B().PHARMACY[id];
     return !!(it && it.limit && ((s.bought || {})[id] || 0) >= it.limit);
   }
 
@@ -453,8 +476,10 @@
     const b = B();
     const it = b.PHARMACY[id];
     if (!it) return { ok: false, why: '?' };
+    if (soldOut(s, id)) return { ok: false, why: '売り切れ' };
     if (s.money < it.price) return { ok: false, why: 'お金が足りない' };
     s.money -= it.price;
+    if (it.limit) { s.bought = s.bought || {}; s.bought[id] = (s.bought[id] || 0) + 1; }
     const before = snapshot(s);
     for (const k in it.eff) {
       s[k] = clamp(s[k] + it.eff[k], 0, maxOf(k));

@@ -58,7 +58,7 @@
       climb: { name: '登る', desc: '速さ大', hp: -8, gain: { speed: 3, clean: -1 } },
       shop: { name: 'ショッピング', desc: 'お買い物', hp: -2 }, // お店が開く。能力は上がらない
       fight: { name: '格闘', desc: '強さ大', hp: -8, gain: { power: 3, clean: -1 } },
-      job: { name: '猫カフェでバイト', desc: 'お金', hp: -4, gain: { clean: -2 }, moneyBase: 120, moneyPerCute: 6, streakMoney: 30, tipChance: 0.15, tip: 40 },
+      job: { name: '猫カフェでバイト', desc: 'お金', hp: -4, gain: { clean: -2 }, moneyBase: 60, moneyPerCute: 3, streakMoney: 15, tipChance: 0.15, tip: 40 },
     },
     ACTION_ORDER: ['sleep', 'eat', 'walk', 'clean', 'climb', 'shop', 'fight', 'job'],
 
@@ -83,14 +83,19 @@
       cape: { name: 'きらきらケープ', kind: 'wear', slot: 'body', cute: 8, price: 380 },
       // バイトを続けるとお客さんからもらえる（お店では売っていない）
       idol: { name: 'アイドル衣装', kind: 'wear', slot: 'body', cute: 3, price: 0, noShop: true },
-      protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: 'このあと3回の散歩・登る・格闘の効き目が2倍' },
-      drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）', limit: 3 }, // limit: 1回のゲームで買える数（売り切れたら補充なし）
-      karikari: { name: '高級カリカリ', kind: 'use', price: 100, desc: '次の「食べる」で元気満タン、体もじょうぶに' },
+      protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: 'このあと3回の散歩・登る・格闘の効き目が2倍', limit: 3 },
+      drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）', limit: 3 }, // limit: 1回のゲームで買える数（売り切れたら補充なし。消耗品はぜんぶ3個まで）
+      karikari: { name: '高級カリカリ', kind: 'use', price: 100, desc: '次の「食べる」で元気満タン、体もじょうぶに', limit: 3 },
     },
     ITEM_ORDER: ['wristband', 'shoes', 'jersey', 'roller', 'ribbon', 'knit', 'crown', 'bell', 'bowtie', 'pearl', 'tshirt', 'sweater', 'cape', 'idol', 'protein', 'drink', 'karikari'],
 
     // バイトを続けたごほうび（バイトをした回数で）
     // idolAt 回: お客さんからアイドル衣装 / managerAt 回: 店長に昇格（バイト代が managerMult 倍、体力の減りは managerHp）/ goodsAt 回: グッズ販売（毎朝 goodsDaily 円）
+    // イケメン猫に恋をする（隠れ要素。説明は書かず、起きたときのお知らせだけ）
+    // 可愛さ（服こみ）が minCute 以上で外に出る（acts）と chance で出会い、恋に落ちる。1回のゲームで maxTimes 回まで。
+    // 恋をしている hours 時間は「散歩」しか選べない（深夜と、体力が足りなくて夜ふかしできないときは寝られる）
+    // 恋をしている間は眠れず、寝ても体力の回復がいつもの sleepMult 倍
+    LOVE: { minCute: 20, acts: ['walk', 'shop'], chance: 0.1, maxTimes: 1, hours: 36, sleepMult: 0.5 },
     // claimChance: 店長のときバイトでクレーマーに当たる確率。当たると心がつかれて claimHours 時間休む
     JOB_PERKS: { idolAt: 4, managerAt: 6, managerMult: 4, managerHp: -8, goodsAt: 8, goodsDaily: 500, claimChance: 0.15, claimHours: 12 },
     WEAR_SLOTS: { head: '頭', neck: '首', body: '体' },
@@ -111,10 +116,11 @@
     },
     RECYCLE_RATE: 0.5, // リサイクルショップの値段（ふつうの値段に対する割合）
     // 激やば薬屋のサプリ。その場で飲み、伸びにくさに関係なく大きく上がる。副作用で清潔感が下がる。
+    // limit: 1回のゲームで買える数（消耗品はぜんぶ3個まで。12/18 ユーザー指示）
     PHARMACY: {
-      mukimuki: { name: 'ムキムキZ', price: 450, desc: '強さがものすごく上がる…らしい。変な汗が出る', eff: { power: 7.5, clean: -3 } },
-      hayaashi: { name: 'ハヤアシX', price: 450, desc: '足がものすごく速くなる…らしい。変な汗が出る', eff: { speed: 7.5, clean: -3 } },
-      tafu: { name: 'タフネスDX', price: 400, desc: 'ものすごくタフになる…らしい。変な汗が出る', eff: { hpMax: 7.5, clean: -3 } },
+      mukimuki: { name: 'ムキムキZ', price: 450, desc: '強さがものすごく上がる…らしい。変な汗が出る', eff: { power: 7.5, clean: -3 }, limit: 3 },
+      hayaashi: { name: 'ハヤアシX', price: 450, desc: '足がものすごく速くなる…らしい。変な汗が出る', eff: { speed: 7.5, clean: -3 }, limit: 3 },
+      tafu: { name: 'タフネスDX', price: 400, desc: 'ものすごくタフになる…らしい。変な汗が出る', eff: { hpMax: 7.5, clean: -3 }, limit: 3 },
     },
     PHARMACY_ORDER: ['mukimuki', 'hayaashi', 'tafu'],
 
