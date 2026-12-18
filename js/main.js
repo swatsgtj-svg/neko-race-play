@@ -608,7 +608,7 @@
     if (fin.sick) {
       pose = 'sick';
       chime([392, 330, 262]);
-      const why = fin.sick === 'tired' ? '体力が0になって倒れてしまった…' : '体がよごれていたせいか、病気になってしまった…';
+      const why = fin.sick === 'tired' ? `体力が足りなくて（${Math.floor(r.before.hp)} → 0）、倒れてしまった…` : '体がよごれていたせいか、病気になってしまった…';
       const resume = state.phase === 'train' ? `${G.dayLabel(state)} ${G.slotOf(state).label}` : 'レースの日';
       await modal('病気で寝込んだ', `<p>${why}</p><p>半日ゆっくり休みます。<b>${esc(resume)}</b> から再開、体力は半分まで回復。</p>`, [{ label: 'お大事に', primary: true }]);
     }

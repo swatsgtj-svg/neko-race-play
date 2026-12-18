@@ -179,13 +179,14 @@
     return { id: ev.id, text: ev.text, before, after: snapshot(s) };
   }
 
-  function sickChance(s) {
+  // clean: 判定に使う清潔感（ふつうは行動する前の、画面に出ている数字）
+  function sickChance(s, clean = Math.floor(s.clean)) {
     const c = B().SICK;
     const max = maxOf('clean');
-    if (c.safeClean != null && s.clean >= c.safeClean) {
-      return c.safeBase * clamp((max - s.clean) / (max - c.safeClean), 0, 1);
+    if (c.safeClean != null && clean >= c.safeClean) {
+      return (c.safeBase || 0) * clamp((max - clean) / (max - c.safeClean), 0, 1);
     }
-    const dirt = (max - s.clean) / max;
+    const dirt = (max - clean) / max;
     return c.base * Math.pow(clamp(dirt, 0, 1), c.curve);
   }
 
@@ -195,6 +196,11 @@
     const chk = canDo(s, act);
     if (!chk.ok) return { ok: false, why: chk.why };
     const p = preview(s, act);
+    // 行動そのものの体力の減り（行き先・すべる などの運しだいの分は入れない）でも体力が残るなら、
+    // 運しだいの分で倒れることはない（画面の体力より多く減って倒れる不具合の修正 12/18）
+    const safeHp = Math.floor(s.hp) + p.hp >= 1;
+    // 病気になるかは、行動する前の清潔感（画面に出ている数字）で決める
+    const cleanSeen = Math.floor(s.clean);
     const before = snapshot(s);
     const notes = [];
 
@@ -283,12 +289,13 @@
     const perks = act === 'job' ? jobPerks(s) : [];
 
     let sick = null;
+    if (s.hp < 1 && safeHp) s.hp = 1; // へとへとだけど倒れない
     const mid = snapshot(s); // 行動そのものの結果（時間を進める前）
     mid.hp = Math.max(0, mid.hp);
-    if (s.hp <= 0) {
+    if (s.hp < 1) {
       s.hp = 0;
       sick = 'tired';
-    } else if (act !== 'sleep' && rng() < sickChance(s)) {
+    } else if (act !== 'sleep' && rng() < sickChance(s, cleanSeen)) {
       sick = 'dirty';
     }
     // 店長のバイトで、たまにクレーマーに当たる（心がつかれて半日休む）。病気のときは病気のほうを優先
