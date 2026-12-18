@@ -127,6 +127,9 @@ input { font: inherit; font-size: 17px; font-weight: 700; padding: 10px 12px; bo
 .m-body { display: grid; gap: 8px; }
 .m-body p { margin: 0; }
 .m-btns { display: grid; gap: 8px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.m-btns.col { grid-auto-flow: row; }
+.m-btns.col .btn { text-align: left; white-space: normal; }
+.quiz-q { font-size: 1.05em; line-height: 1.6; margin: 10px 0 4px; }
 .deltas { display: flex; flex-wrap: wrap; gap: 6px; }
 .delta { font-weight: 800; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: #e7f5ea; color: #1f7a3c; }
 .delta.minus { background: #fbe7e4; color: #b23a2a; }

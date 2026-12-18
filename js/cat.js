@@ -44,6 +44,28 @@
   };
   NR.PATTERN_ORDER = ['hachi', 'chatora', 'mike', 'saba'];
 
+  // 美容室で染めた毛の色。柄（もようの形）はそのままで、色だけを dye の色合いに変える。
+  // 白いところは淡い色、濃いところは濃い色になる
+  function hexToHsl(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    return (mx + mn) / 2;
+  }
+  function dyeColor(hex, hue) {
+    const l = hexToHsl(hex);
+    const c = new THREE.Color();
+    c.setHSL(hue / 360, l > 0.9 ? 0.62 : 0.78, 0.26 + 0.58 * l);
+    return '#' + c.getHexString();
+  }
+  function palette(P, dye) {
+    const d = dye && NR.BAL && NR.BAL.DYES && NR.BAL.DYES[dye];
+    if (!d) return { colors: P.colors, white: WHITE };
+    const colors = {};
+    for (const k in P.colors) colors[k] = dyeColor(P.colors[k], d.hue);
+    return { colors, white: dyeColor(WHITE, d.hue) };
+  }
+
   function canvas512() {
     const c = document.createElement('canvas');
     c.width = 512;
@@ -84,18 +106,18 @@
     }
   }
 
-  function bodyTexture(key) {
-    const P = NR.PATTERNS[key];
+  function bodyTexture(key, pal) {
     const [c, ctx] = canvas512();
-    const col = P.colors;
+    const col = pal.colors;
+    const WH = pal.white;
     if (key === 'mike') {
-      ctx.fillStyle = WHITE;
+      ctx.fillStyle = WH;
       ctx.fillRect(0, 0, 512, 512);
       [[140, 150, 95, 70, 0.3, col.a], [370, 260, 85, 65, -0.4, col.a], [240, 390, 75, 55, 0.2, col.a],
         [340, 120, 80, 60, -0.2, col.b], [130, 310, 78, 62, 0.5, col.b], [420, 380, 60, 48, -0.5, col.b]]
         .forEach((p) => blob(ctx, ...p));
     } else if (key === 'hachi') {
-      ctx.fillStyle = WHITE;
+      ctx.fillStyle = WH;
       ctx.fillRect(0, 0, 512, 512);
       ctx.fillStyle = col.a;
       ctx.beginPath();
@@ -105,7 +127,7 @@
       ctx.closePath();
       ctx.fill();
       // 胸側（u=0.25付近）は白くする
-      ctx.fillStyle = WHITE;
+      ctx.fillStyle = WH;
       ctx.beginPath();
       ctx.ellipse(128, 300, 70, 140, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -123,18 +145,18 @@
     return toTex(c);
   }
 
-  function headTexture(key) {
-    const P = NR.PATTERNS[key];
+  function headTexture(key, pal) {
     const [c, ctx] = canvas512();
-    const col = P.colors;
+    const col = pal.colors;
+    const WH = pal.white;
     if (key === 'mike') {
-      ctx.fillStyle = WHITE;
+      ctx.fillStyle = WH;
       ctx.fillRect(0, 0, 512, 512);
       blob(ctx, 175, 145, 115, 95, -0.35, col.a);
       blob(ctx, 340, 140, 110, 90, 0.35, col.b);
       blob(ctx, 45, 190, 65, 80, 0.2, col.b);
       blob(ctx, 470, 200, 65, 80, -0.2, col.a);
-      ctx.fillStyle = WHITE;
+      ctx.fillStyle = WH;
       ctx.beginPath();
       ctx.moveTo(256, 175);
       ctx.quadraticCurveTo(220, 260, 175, 310);
@@ -142,11 +164,11 @@
       ctx.quadraticCurveTo(292, 260, 256, 175);
       ctx.fill();
     } else if (key === 'hachi') {
-      ctx.fillStyle = WHITE;
+      ctx.fillStyle = WH;
       ctx.fillRect(0, 0, 512, 512);
       ctx.fillStyle = col.a;
       ctx.fillRect(0, 0, 512, 262);
-      ctx.fillStyle = WHITE;
+      ctx.fillStyle = WH;
       ctx.beginPath();
       ctx.moveTo(256, 150);
       ctx.quadraticCurveTo(222, 220, 160, 270);
@@ -190,14 +212,15 @@
     const P = NR.PATTERNS[patternKey] || NR.PATTERNS.mike;
     const shadows = opts.shadows !== false;
     const mats = {};
+    const pal = palette(P, opts.dye);
     const mat = (key) => {
-      const hex = key === 'w' ? WHITE : P.colors[key];
+      const hex = key === 'w' ? pal.white : pal.colors[key];
       if (!mats[hex]) mats[hex] = new THREE.MeshStandardMaterial({ color: new THREE.Color(hex).convertSRGBToLinear(), roughness: 0.84 });
       return mats[hex];
     };
     const matWhite = mat('w');
-    const matBody = new THREE.MeshStandardMaterial({ map: bodyTexture(patternKey in NR.PATTERNS ? patternKey : 'mike'), roughness: 0.84 });
-    const matHead = new THREE.MeshStandardMaterial({ map: headTexture(patternKey in NR.PATTERNS ? patternKey : 'mike'), roughness: 0.82 });
+    const matBody = new THREE.MeshStandardMaterial({ map: bodyTexture(patternKey in NR.PATTERNS ? patternKey : 'mike', pal), roughness: 0.84 });
+    const matHead = new THREE.MeshStandardMaterial({ map: headTexture(patternKey in NR.PATTERNS ? patternKey : 'mike', pal), roughness: 0.82 });
     const matPink = new THREE.MeshStandardMaterial({ color: 0xf4a2a8, roughness: 0.65 });
     const matEye = new THREE.MeshStandardMaterial({ color: P.eye, roughness: 0.2, metalness: 0.1 });
     const matPupil = new THREE.MeshBasicMaterial({ color: 0x111111 });

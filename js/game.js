@@ -39,6 +39,10 @@
       loveCount: 0,
       manager: false, // 店長になった
       goods: false, // グッズが売られている
+      uses: {}, // サンドバッグ・キャットタワーを使った回数
+      broken: {}, // 壊れている道具（その行動はクイズになる）
+      quizSeen: [], // このゲームで出たクイズ
+      dye: null, // 美容室で染まった毛の色（null は元の色）
       history: [],
     };
     const bonus = b.PATTERN_BONUS[pattern] || {};
@@ -53,9 +57,24 @@
     for (const k in s.wear || {}) { const it = s.wear[k] && B().ITEMS[s.wear[k]]; if (it) c += it.cute; }
     return c;
   }
+  // 倍率つきの服（アイドル衣装）が足す可愛さ = (素の可愛さ＋ほかの服) × (倍率−1)、ただし最低 cuteMin
+  function wearBoost(s, sum) {
+    let add = 0;
+    for (const k in s.wear || {}) {
+      const it = s.wear[k] && B().ITEMS[s.wear[k]];
+      if (it && it.cuteMult) add += Math.max(sum * (it.cuteMult - 1), it.cuteMin || 0);
+    }
+    return add;
+  }
+  // その場所に id を着たときの可愛さ（自動で着がえるかの判断用）
+  function cuteIfWorn(s, slot, id) {
+    const w = Object.assign({}, s.wear, { [slot]: id });
+    return cuteOf(Object.assign({}, s, { wear: w }));
+  }
   // 上限。清潔感は0〜20、ほかの能力（体力MAX・速さ・強さ・可愛さ）は上限なし
   const maxOf = (k) => (k === 'clean' ? B().CLEAN_MAX || 20 : B().STAT_CAP || Infinity);
-  const cuteOf = (s) => clamp(s.cute + wearCute(s), 0, maxOf('cute'));
+  // 素の可愛さ＋服の可愛さ、にアイドル衣装のぶん（1.5倍、最低+10）を足す
+  const cuteOf = (s) => { const sum = s.cute + wearCute(s); return clamp(sum + wearBoost(s, sum), 0, maxOf('cute')); };
   // レースに出す能力（服の可愛さこみ）
   // 道具のレース本番での効果（倍率をかけ合わせる）
   function raceMods(s) {
@@ -73,6 +92,21 @@
   const dayLabel = (s) => `${s.day}日目（${DOW[(s.day - 1) % 7]}）`;
 
   // その時間帯にできる行動か
+  // 道具（サンドバッグ・キャットタワー）が壊れていて、この行動がクイズになっているか
+  const isQuiz = (s, act) => !!(s.broken && s.broken[act] && B().BREAK && B().BREAK.items[act]);
+  // クイズを1問えらぶ（このゲームでまだ出ていない問題から。全部出たら最初から）。答えは毎回まぜる
+  function pickQuiz(s, rng = Math.random) {
+    const Q = NR.QUIZ || [];
+    const seen = new Set(s.quizSeen || []);
+    let pool = Q.map((_, i) => i).filter((i) => !seen.has(i));
+    if (!pool.length) { s.quizSeen = []; pool = Q.map((_, i) => i); }
+    const id = pool[Math.floor(rng() * pool.length)];
+    const choices = Q[id].a.slice();
+    for (let i = choices.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [choices[i], choices[j]] = [choices[j], choices[i]]; }
+    return { id, q: Q[id].q, choices };
+  }
+  const quizAnswer = (id) => (NR.QUIZ && NR.QUIZ[id] ? NR.QUIZ[id].a[0] : null);
+
   function canDo(s, act) {
     const slot = slotOf(s);
     if (s.phase !== 'train') return { ok: false, why: '' };
@@ -111,6 +145,8 @@
         add('hpMax', 1);
         out.hp = s.hpMax + 1; // 全回復
       }
+    } else if (isQuiz(s, act)) {
+      out.hp = b.BREAK.quizHp || 0; // クイズ：能力は上がらない
     } else {
       out.hp = a.hp;
       for (const k in a.gain || {}) add(k, a.gain[k]);
@@ -226,9 +262,12 @@
       if (s.buff.protein > 0) for (const k of ['hpMax', 'power', 'speed']) if (place.gain && place.gain[k] > 0) p.gain[k] += place.gain[k];
     }
 
+    const quiz = isQuiz(s, act);
     // 飽き（同じ行動を続けすぎたとき）
     let bored = false;
-    if (rng() < boredChance(s, act)) {
+    if (quiz) {
+      s.streak = { act: null, n: 0 };
+    } else if (rng() < boredChance(s, act)) {
       bored = true;
       for (const k in p.gain) if (p.gain[k] > 0) p.gain[k] = Math.floor(p.gain[k] * b.STREAK.boredMult);
       if (p.money) p.money = Math.floor(p.money * b.STREAK.boredMult);
@@ -274,11 +313,11 @@
       grown.cute = nv - s.cute;
       s.cute = nv;
       if (rng() < (a.recolorChance || 0)) {
-        const others = Object.keys(b.PATTERN_BONUS).filter((k) => k !== s.pattern);
+        // 柄はそのままで、毛の色だけ奇抜な色に染まる（今と同じ色にはならない）
+        const others = Object.keys(b.DYES || {}).filter((k) => k !== s.dye);
         if (others.length) {
-          if (!s.basePattern) s.basePattern = s.pattern; // はじめに選んだ柄（次のゲームの初期値に使う）
-          recolor = { from: s.pattern, to: others[Math.floor(rng() * others.length)] };
-          s.pattern = recolor.to;
+          recolor = { from: s.dye || null, to: others[Math.floor(rng() * others.length)] };
+          s.dye = recolor.to;
         }
       }
     }
@@ -287,10 +326,10 @@
     s.bond = clamp(s.bond + p.bond, 0, 100);
 
     if (act === 'eat' && s.buff.karikari) { s.buff.karikari = false; s.hp = s.hpMax; notes.push('高級カリカリで元気いっぱい！'); }
-    if (['walk', 'climb', 'fight'].includes(act) && s.buff.protein > 0) { s.buff.protein = Math.max(0, s.buff.protein - 1); notes.push('筋肉サプリが効いた！'); }
+    if (!quiz && ['walk', 'climb', 'fight'].includes(act) && s.buff.protein > 0) { s.buff.protein = Math.max(0, s.buff.protein - 1); notes.push('筋肉サプリが効いた！'); }
 
     // ちょっとしたハプニング
-    if (act === 'climb' && rng() < 0.1) { s.hp -= 2; notes.push('足をすべらせて、ちょっと痛かった…'); }
+    if (!quiz && act === 'climb' && rng() < 0.1) { s.hp -= 2; notes.push('足をすべらせて、ちょっと痛かった…'); }
     if (act === 'job' && rng() < (b.ACTIONS.job.tipChance || 0.15)) { s.money += b.ACTIONS.job.tip || 20; s.bond = clamp(s.bond + 2, 0, 100); notes.push('常連さんからチップをもらった！'); }
 
     // 恋をしている間は眠れない
@@ -304,6 +343,21 @@
       love = true;
       s.loveCount = (s.loveCount || 0) + 1;
       s.loveUntil = (s.day - 1) * 24 + b.SLOTS[s.slot].end + lv.hours;
+    }
+
+    // サンドバッグ・キャットタワー：使った回数を数えて、after 回で壊れる。壊れている間はクイズ
+    let broke = null, quizRes = null;
+    const BR = b.BREAK;
+    if (quiz) {
+      const qz = opts.quiz || {};
+      const correct = qz.correct != null ? !!qz.correct : qz.answer != null && qz.answer === quizAnswer(qz.id);
+      if (qz.id != null) { s.quizSeen = s.quizSeen || []; if (!s.quizSeen.includes(qz.id)) s.quizSeen.push(qz.id); }
+      quizRes = { act, correct, answer: qz.id != null ? quizAnswer(qz.id) : null, item: BR.items[act] };
+      if (correct) { s.broken[act] = false; s.uses = s.uses || {}; s.uses[act] = 0; }
+    } else if (BR && BR.items[act]) {
+      s.uses = s.uses || {};
+      s.uses[act] = (s.uses[act] || 0) + 1;
+      if (s.uses[act] >= BR.after) { s.broken = s.broken || {}; s.broken[act] = true; broke = { act, item: BR.items[act] }; }
     }
 
     // バイトを続けたごほうび（店長になる前のバイトかどうかを先に覚えておく）
@@ -330,9 +384,9 @@
     // ケンカのときも、勝ち負けが決まるまで時間を進めない
     const shopTrip = act === 'shop' || !!(place && place.shop);
     const stop = shopTrip || !!brawl;
-    s.pending = { act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null, claim };
+    s.pending = { act: quiz ? 'quiz' : act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null, claim };
     const event = shopTrip ? rollEvent(s, rng) : null;
-    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, claim, love, recolor, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
+    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, claim, love, recolor, quiz: quizRes, broke, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
     if (stop && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
     if (brawl) res.brawlResult = resolveBrawl(s, rng() < b.BRAWL.autoWinRate);
     const fin = finishAction(s, rng, !shopTrip);
@@ -452,8 +506,7 @@
     if (!jp) return got;
     if (s.jobCount >= jp.idolAt && !s.gear.idol) {
       s.gear.idol = true;
-      const cur = s.wear.body && B().ITEMS[s.wear.body];
-      if (!cur || cur.cute <= B().ITEMS.idol.cute) s.wear.body = 'idol'; // 今の服よりかわいくなければすぐ着る
+      if (!s.wear.body || cuteIfWorn(s, 'body', 'idol') >= cuteOf(s)) s.wear.body = 'idol'; // 着たほうがかわいくなる（同じも含む）ならすぐ着る
       got.push('idol');
     }
     if (s.jobCount >= jp.managerAt && !s.manager) { s.manager = true; got.push('manager'); }
@@ -494,8 +547,7 @@
     if (it.limit) { s.bought = s.bought || {}; s.bought[id] = (s.bought[id] || 0) + 1; }
     // 服は、その場所が空いているか今よりかわいければすぐ着る
     if (it.kind === 'wear') {
-      const cur = s.wear[it.slot] && B().ITEMS[s.wear[it.slot]];
-      if (!cur || cur.cute < it.cute) s.wear[it.slot] = id;
+      if (!s.wear[it.slot] || cuteIfWorn(s, it.slot, id) > cuteOf(s)) s.wear[it.slot] = id;
     }
     return { ok: true };
   }
@@ -771,6 +823,6 @@
     return { place: rivalTimes.length + 1 - beaten, of: rivalTimes.length + 1 };
   }
 
-  NR.Game = { maxOf, soldOut, STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
+  NR.Game = { maxOf, wearBoost, cuteIfWorn, isQuiz, pickQuiz, quizAnswer, soldOut, STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
   if (typeof module !== 'undefined') module.exports = NR;
 })();

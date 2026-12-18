@@ -63,7 +63,7 @@
       // 美容室（12/18 ユーザー企画）: price 円で可愛さ +cute（伸びにくさに関係なくそのまま上がる）。
       // 夜ふかし・深夜は閉まっている。recolorChance で美容師の気まぐれにより毛の色（柄）が変わる
       // （見た目だけ。はじめの柄の得意はそのまま）。外に出る行動なので恋の出会いもある
-      salon: { name: '美容室', desc: 'おしゃれ', hp: -1, price: 250, cute: 2, recolorChance: 0.15 },
+      salon: { name: '美容室', desc: 'おしゃれ', hp: -1, price: 250, cute: 2, recolorChance: 0.15 }, // recolorChance: 美容師の気まぐれで毛を DYES のどれかに染める
     },
     ACTION_ORDER: ['sleep', 'eat', 'walk', 'clean', 'climb', 'shop', 'fight', 'job', 'salon'],
 
@@ -87,7 +87,7 @@
       sweater: { name: 'ふわふわセーター', kind: 'wear', slot: 'body', cute: 5, price: 200 },
       cape: { name: 'きらきらケープ', kind: 'wear', slot: 'body', cute: 8, price: 380 },
       // バイトを続けるとお客さんからもらえる（お店では売っていない）
-      idol: { name: 'アイドル衣装', kind: 'wear', slot: 'body', cute: 5, price: 0, noShop: true },
+      idol: { name: 'アイドル衣装', kind: 'wear', slot: 'body', cute: 0, cuteMult: 1.5, cuteMin: 10, price: 0, noShop: true }, // 着ている間、可愛さ（ほかの服こみ）が1.5倍。ただし最低でも+10（店売りの一番かわいい服+8より上）
       protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: 'このあと3回の散歩・登る・格闘の効き目が2倍', limit: 3 },
       drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）', limit: 3 }, // limit: 1回のゲームで買える数（売り切れたら補充なし。消耗品はぜんぶ3個まで）
       karikari: { name: '高級カリカリ', kind: 'use', price: 100, desc: '次の「食べる」で元気満タン、体もじょうぶに', limit: 3 },
@@ -165,6 +165,11 @@
     ],
 
     // 同じ行動を続けたときのボーナスと「飽き」
+    // 美容室で染まる毛の色（柄の形はそのまま、色合いだけ変わる）。hue は色相（0〜360）
+    DYES: { pink: { name: 'ピンク', hue: 325 }, green: { name: 'みどり', hue: 125 }, blue: { name: '青', hue: 210 }, purple: { name: 'むらさき', hue: 275 }, yellow: { name: 'レモン色', hue: 55 } },
+    // 格闘・登るを合計 after 回やると道具が壊れ、その行動はクイズになる。正解すると新しい道具がもらえて元にもどる（また after 回で壊れる）
+    // クイズは1回で時間枠を1つ使い、体力が quizHp 変わる。能力は上がらない
+    BREAK: { items: { fight: 'サンドバッグ', climb: 'キャットタワー' }, after: 8, quizHp: -1 },
     STREAK: {
       acts: ['walk', 'clean', 'climb', 'fight', 'job'], // 対象の行動
       bonus2: 1, // 2回連続: いちばん上がる能力に +1

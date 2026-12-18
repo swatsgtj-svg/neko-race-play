@@ -28,6 +28,7 @@
       if (s && s.version === 2 && NR.PATTERNS[s.pattern]) {
         if (s.buff && typeof s.buff.protein === 'boolean') s.buff.protein = s.buff.protein ? 1 : 0; // 前の形式
         if (s.clean > G.maxOf('clean')) s.clean = G.maxOf('clean'); // 清潔感の上限が40だったころの保存
+        if (s.basePattern && NR.PATTERNS[s.basePattern]) { s.pattern = s.basePattern; delete s.basePattern; } // 美容室で柄ごと変わっていたころの保存は元の柄に
         if (s.pending) G.finishAction(s); // お店の途中で閉じたときは、買い物を終えたことにして時間を進める
         return s;
       } // 古い形式の保存は使わない
@@ -75,6 +76,7 @@
       if (st.buff.protein === true) st.buff.protein = 1; // 前の形式（true/false）
       st.history = [];
       if (st.clean > G.maxOf('clean')) st.clean = G.maxOf('clean');
+      if (st.basePattern && NR.PATTERNS[st.basePattern]) { st.pattern = st.basePattern; delete st.basePattern; }
       if (st.pending) G.finishAction(st);
       if (st.phase === 'done') st.phase = 'race';
       return { ok: true, state: st };
@@ -336,9 +338,9 @@
   }
 
   // ---------------------------------------------------------------- 猫
-  function setCat(pattern) {
+  function setCat(pattern, dye) {
     if (cat) world.scene.remove(cat.root);
-    cat = NR.createCat(pattern);
+    cat = NR.createCat(pattern, { dye });
     world.scene.add(cat.root);
     if (state) { cat.setBuild(state.power); cat.setGear(state.gear, state.wear); }
   }
@@ -496,7 +498,7 @@
     show('train');
     world.setMode('home');
     world.resetHomeLight();
-    setCat(state.pattern);
+    setCat(state.pattern, state.dye);
     idlePose();
     renderTrain();
   }
@@ -520,9 +522,10 @@
     const mx4 = top <= B.STAT_MAX ? B.STAT_MAX : Math.ceil(top / 20) * 20;
     const rows = [['hpMax', s.hpMax, mx4], ['speed', s.speed, mx4], ['power', s.power, mx4], ['cute', G.cuteOf(s), mx4], ['clean', s.clean, B.CLEAN_MAX || B.STAT_MAX], ['bond', s.bond, 100]];
     $('stats').innerHTML = rows.map(([k, v, mx]) => `<div class="stat"><span class="n">${G.STAT_LABEL[k]}</span><span class="val">${Math.floor(v)}</span><span class="mini"><i style="width:${Math.min(100, (v / mx) * 100)}%;background:${STAT_COLOR[k]}"></i></span></div>`).join('');
+    if (world.props.tower) world.props.tower.visible = !G.isQuiz(s, 'climb'); // こわれたキャットタワーは部屋から消える
     $('actions').innerHTML = B.ACTION_ORDER.map((a) => {
       const c = G.canDo(s, a);
-      const name = a === 'sleep' && slot.sleepOnly ? 'おやすみ' : B.ACTIONS[a].name.replace('猫カフェでバイト', state.manager ? 'バイト（店長）' : 'バイト');
+      const name = G.isQuiz(s, a) ? 'クイズ' : a === 'sleep' && slot.sleepOnly ? 'おやすみ' : B.ACTIONS[a].name.replace('猫カフェでバイト', state.manager ? 'バイト（店長）' : 'バイト');
       // どの行動で何が伸びるかは見せない（ボタンには名前だけ）
       return `<button class="act ${KIND[a]}" data-a="${a}" ${c.ok ? '' : 'disabled'}><b>${name}</b>${c.ok ? '' : `<span>${c.why}</span>`}</button>`;
     }).join('');
@@ -573,27 +576,43 @@
     if (busy) return;
     const slotBefore = G.slotOf(state);
     const dayBefore = state.day;
-    const r = G.doAction(state, act, Math.random, { defer: true });
+    // サンドバッグ・キャットタワーが壊れているときはクイズ
+    let quizOpt = null;
+    if (G.isQuiz(state, act)) {
+      const chk = G.canDo(state, act);
+      if (!chk.ok) { popAtCat(chk.why); return; }
+      busy = true;
+      const qz = G.pickQuiz(state);
+      const item = B.BREAK.items[act];
+      chime([659.25, 783.99, 987.77]);
+      $('m-btns').classList.add('col');
+      const ans = await modal(`クイズ！`, `<p class="small muted">正解すると、飼い主さんが新しい${item}を買ってくれる。</p><p class="quiz-q"><b>${esc(qz.q)}</b></p>`, qz.choices.map((c) => ({ label: c, value: c })));
+      $('m-btns').classList.remove('col');
+      busy = false;
+      quizOpt = { id: qz.id, answer: ans };
+    }
+    const r = G.doAction(state, act, Math.random, { defer: true, quiz: quizOpt });
     if (!r.ok) { popAtCat(r.why); return; }
     busy = true;
     document.querySelectorAll('.act').forEach((b) => (b.disabled = true));
     save();
-    pose = ACT_POSE[act];
+    pose = r.quiz ? 'stand' : ACT_POSE[act];
     poseOpts = { speed: 1 };
     const place = act === 'walk' && r.place ? r.place : null;
     if (place) world.showPlace(place.id);
-    world.showProps(place ? null : act);
-    if (act === 'climb') {
+    else if (act === 'salon') world.showPlace('salon'); // 美容室の中
+    world.showProps(place || r.quiz ? null : act);
+    if (act === 'climb' && !r.quiz) {
       cat.root.position.set(-1.38, 0, -0.9);
       cat.root.rotation.y = Math.atan2(-0.22, -0.3);
     }
-    if (act === 'fight' || act === 'climb') thud();
+    if ((act === 'fight' || act === 'climb') && !r.quiz) thud();
     meow(act === 'sleep' || act === 'eat');
     const t0 = performance.now();
-    const dur = place ? 2800 : 1900;
-    climbAnim = act === 'climb' ? { t0, dur } : null;
+    const dur = place ? 2800 : r.quiz ? 1200 : 1900;
+    climbAnim = act === 'climb' && !r.quiz ? { t0, dur } : null;
     // 上がった数値は見せず、ひとことだけ出す
-    setTimeout(() => popAtCat(place ? WALK_POP[place.id] : ACT_POP[act]), 500);
+    setTimeout(() => popAtCat(r.quiz ? (r.quiz.correct ? 'やった！' : 'うーん…') : place ? WALK_POP[place.id] : ACT_POP[act]), 500);
     if (place && place.shop) setTimeout(() => { pose = 'shop'; clip('normal', 0.6, SFX.mew); }, 1700);
     await wait(dur);
     climbAnim = null;
@@ -608,14 +627,32 @@
     const label = r.nightmare ? '悪夢を見た…' : act === 'sleep' && slotBefore.sleepOnly ? 'おやすみなさい' : place ? `${ACT_DONE[act]}（${place.name}）` : ACT_DONE[act];
     const fl = place ? WALK_FLAVOR[place.id] : ACT_FLAVOR[act];
     const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : act === 'salon' ? `<p>お代 <b>${B.ACTIONS.salon.price}円</b></p>` : '';
-    await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
+    if (r.quiz) {
+      const q = r.quiz, nm = B.ACTIONS[act].name;
+      if (q.correct) chime([523.25, 659.25, 783.99, 1046.5]);
+      else chime([392, 330]);
+      await modal(q.correct ? '正解！' : 'ざんねん…', q.correct
+        ? `<p>大正解！飼い主さんが新しい<b>${q.item}</b>を買ってきてくれた。</p><p>また「${nm}」ができる！</p>${notes}`
+        : `<p>正解は「<b>${esc(q.answer || '')}</b>」でした。</p><p>${q.item}はもらえなかった…。次の「${nm}」もクイズになる。</p>${notes}`, [{ label: q.correct ? 'やった！' : 'つぎこそ', primary: true }]);
+      if (q.correct) renderTrain();
+    } else {
+      await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
+    }
+    if (r.broke) {
+      renderTrain();
+      chime([440, 349.23, 293.66]);
+      const nm = B.ACTIONS[act].name;
+      await modal(`${r.broke.item}がこわれちゃった！`, `<p>たくさん使ったので、<b>${r.broke.item}</b>がこわれてしまった…。</p><p>次からの「${nm}」は<b>クイズ</b>になる。正解すると、飼い主さんが新しい${r.broke.item}を買ってくれるらしい。</p>`, [{ label: 'がんばる', primary: true }]);
+    }
     if (r.recolor) {
-      setCat(state.pattern);
+      setCat(state.pattern, state.dye);
       idlePose();
       chime([523.25, 783.99, 659.25]);
-      const nm = (k) => (NR.PATTERNS[k] ? NR.PATTERNS[k].name : k);
-      await modal('毛の色が変わっちゃった！', `<p>美容師さんが「ちょっと冒険してみましょう！」と、気まぐれで毛を染めてしまった…！</p><p><b>${esc(nm(r.recolor.from))}</b>だった毛の色が、<b>${esc(nm(r.recolor.to))}</b>になった。</p><p class="small muted">見た目が変わっただけで、得意なことはそのまま。</p>`, [{ label: 'えっ…でもかわいい', primary: true }]);
+      const dn = (k) => (B.DYES[k] ? B.DYES[k].name : k);
+      const from = r.recolor.from ? `<b>${esc(dn(r.recolor.from))}</b>だった毛が、` : '';
+      await modal('毛の色が変わっちゃった！', `<p>美容師さんが「ちょっと冒険してみましょう！」と、気まぐれで毛を染めてしまった…！</p><p>${from}あざやかな<b>${esc(dn(r.recolor.to))}</b>になった。</p><p class="small muted">見た目が変わっただけで、得意なことはそのまま。</p>`, [{ label: 'えっ…でもかわいい', primary: true }]);
     }
+    if (act === 'salon') { world.showPlace(null); idlePose(); }
     if (r.perks && r.perks.length) await perkModals(r.perks);
     if (r.love) {
       renderTrain();
@@ -1037,7 +1074,7 @@
     sim.autoDashAt = G.RaceSim.bestAutoDashAt(G.raceStats(st)); // AUTO 用（途中で切りかえても止まらないよう先に決めておく）
     const rivals = G.makeRivals();
     const r3 = world.buildRace(sim.segs, sim.finishZ, 8);
-    setCat(st.pattern);
+    setCat(st.pattern, st.dye);
     world.scene.remove(cat.root);
     r3.g.add(cat.root);
     cat.root.position.set(world.laneX(PLAYER_LANE), 0, 0);

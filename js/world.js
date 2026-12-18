@@ -226,6 +226,7 @@
       mountain: { bg: 0xc7dff0, ground: 0xb8a47e },
       recycle: { bg: 0xf3e3c3, ground: 0xd9d2c5 },
       pharmacy: { bg: 0x2a2342, ground: 0x3e3654 },
+      salon: { bg: 0xfbe4ee, ground: 0xf6eef2 },
     };
     function ground(g, color, r = 16) {
       const m = new THREE.Mesh(new THREE.CircleGeometry(r, 48), std(color, 0.95));
@@ -451,6 +452,124 @@
         pl.tick = (t) => {
           neon.intensity = 0.7 + Math.sin(t * 9) * 0.25 + (Math.sin(t * 23) > 0.9 ? -0.5 : 0);
           bottles.forEach((bt, i) => (bt.position.y = (i % 2 ? 0 : 0.45) + Math.abs(Math.sin(t * 2 + i)) * 0.04));
+        };
+      },
+      // 美容室（中のようす）：鏡・いす・ドライヤー・シャンプーのたな
+      salon(pl) {
+        const g = pl.g;
+        // 白とピンクのタイルの床
+        const fc = document.createElement('canvas');
+        fc.width = fc.height = 256;
+        const fx = fc.getContext('2d');
+        for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { fx.fillStyle = (i + j) % 2 ? '#f7d6e3' : '#fffafc'; fx.fillRect(i * 32, j * 32, 32, 32); }
+        const ft = new THREE.CanvasTexture(fc);
+        ft.encoding = THREE.sRGBEncoding;
+        ft.wrapS = ft.wrapT = THREE.RepeatWrapping;
+        ft.repeat.set(4, 4);
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.MeshStandardMaterial({ map: ft, roughness: 0.6 }));
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        g.add(floor);
+        // かべ
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(9, 3.6, 0.2), std(0xfbd3e2, 0.9));
+        wall.position.set(0, 1.8, -2.6);
+        wall.receiveShadow = true;
+        g.add(wall);
+        [-4.4, 4.4].forEach((x) => {
+          const side = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3.6, 6), std(0xf9e1ea, 0.9));
+          side.position.set(x, 1.8, 0.4);
+          g.add(side);
+        });
+        const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.5), new THREE.MeshBasicMaterial({ map: textTexture('美容室', { w: 512, h: 116, size: 76, bg: '#e85d9a', fg: '#ffffff' }) }));
+        sign.position.set(0, 3.05, -2.48);
+        g.add(sign);
+        // 鏡（金のふち）といす
+        const gold = std(0xd4a63a, 0.35);
+        const glass = new THREE.MeshStandardMaterial({ color: 0xd9f0ff, roughness: 0.08, metalness: 0.35, emissive: 0x8fb8d8, emissiveIntensity: 0.25 });
+        const chrome = new THREE.MeshStandardMaterial({ color: 0xcfd6dc, roughness: 0.25, metalness: 0.8 });
+        const pinkSeat = std(0xe85d9a, 0.5);
+        [-1.5, 1.5].forEach((x) => {
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.7, 0.06), gold);
+          frame.position.set(x, 1.65, -2.47);
+          g.add(frame);
+          const mirror = new THREE.Mesh(new THREE.PlaneGeometry(1.14, 1.54), glass);
+          mirror.position.set(x, 1.65, -2.43);
+          g.add(mirror);
+          const counter = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.45), std(0xffffff, 0.5));
+          counter.position.set(x, 0.85, -2.25);
+          g.add(counter);
+          const chair = new THREE.Group();
+          const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.06, 20), chrome);
+          base.position.y = 0.03;
+          chair.add(base);
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.42, 10), chrome);
+          pole.position.y = 0.27;
+          chair.add(pole);
+          const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.58), pinkSeat);
+          seat.position.y = 0.53;
+          seat.castShadow = true;
+          chair.add(seat);
+          const back = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.7, 0.12), pinkSeat);
+          back.position.set(0, 0.92, -0.25);
+          back.castShadow = true;
+          chair.add(back);
+          [-1, 1].forEach((s) => {
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.5), chrome);
+            arm.position.set(s * 0.33, 0.72, 0);
+            chair.add(arm);
+          });
+          chair.position.set(x, 0, -1.55);
+          g.add(chair);
+        });
+        // フード型のドライヤー
+        const dryer = new THREE.Group();
+        const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.4, 8), chrome);
+        stand.position.y = 0.7;
+        dryer.add(stand);
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.05, 16), chrome);
+        dryer.add(foot);
+        const hood = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xb79be8, roughness: 0.35, side: THREE.DoubleSide }));
+        hood.rotation.x = -0.35;
+        hood.position.set(0, 1.5, 0.12);
+        hood.castShadow = true;
+        dryer.add(hood);
+        dryer.position.set(3.1, 0, -1.6);
+        g.add(dryer);
+        // シャンプー・カラー剤のたな（あざやかなビン）
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 0.3), std(0xffffff, 0.5));
+        shelf.position.set(-3.2, 1.5, -2.35);
+        g.add(shelf);
+        const bottleColors = [0xff5fa2, 0x4cc96b, 0x3d8bff, 0xa35cff, 0xffd93d];
+        bottleColors.forEach((c, i) => {
+          const bt = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.26, 10), std(c, 0.3));
+          bt.position.set(-3.6 + i * 0.2, 1.66, -2.35);
+          g.add(bt);
+        });
+        // はさみ・くしを置いたワゴン
+        const wagon = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, 0.4), std(0xffffff, 0.6));
+        wagon.position.set(0, 0.3, -2.0);
+        g.add(wagon);
+        // 観葉植物
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.35, 12), std(0xf1f1f1));
+        pot.position.set(-3.4, 0.17, -1.6);
+        g.add(pot);
+        const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(0.38, 0), std(0x5aa86a));
+        leaf.position.set(-3.4, 0.62, -1.6);
+        g.add(leaf);
+        // きらきら
+        const sparks = [];
+        for (let i = 0; i < 6; i++) {
+          const sp = new THREE.Mesh(new THREE.OctahedronGeometry(0.06), new THREE.MeshBasicMaterial({ color: [0xff8cc6, 0xffe066, 0x9fd8ff][i % 3] }));
+          sp.position.set(-2.4 + i * 0.95, 2.4 + (i % 2) * 0.3, -2.2);
+          g.add(sp);
+          sparks.push(sp);
+        }
+        const light = new THREE.PointLight(0xffe4f0, 0.5, 8);
+        light.position.set(0, 2.6, 0);
+        g.add(light);
+        pl.tick = (t) => {
+          hood.position.y = 1.5 + Math.sin(t * 1.5) * 0.01;
+          sparks.forEach((sp, i) => { sp.rotation.y = t * 2 + i; sp.scale.setScalar(0.7 + Math.abs(Math.sin(t * 3 + i)) * 0.6); });
         };
       },
     };
