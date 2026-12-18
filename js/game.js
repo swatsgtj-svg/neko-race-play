@@ -27,6 +27,7 @@
       wear: { head: null, neck: null, body: null }, // 身につけている服
       bag: { protein: 0, drink: 0, karikari: 0 },
       bought: {}, // 数に限りのある品を買った数（id: 個数）
+      stock: null, // いま寄っているお店の品ぞろえ { where, ids }
       buff: { protein: 0, karikari: false }, // protein はあと何回効くか
       petAt: null, // 最後に好きな場所をなでてもらった時間帯
       pending: null, // お店に寄っている途中の行動（買い物が終わったら時間を進める）
@@ -385,6 +386,8 @@
     const shopTrip = act === 'shop' || !!(place && place.shop);
     const stop = shopTrip || !!brawl;
     s.pending = { act: quiz ? 'quiz' : act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null, claim };
+    const shopKind = act === 'shop' ? 'shop' : place && place.shop === 'recycle' ? 'recycle' : null;
+    if (shopKind) rollStock(s, shopKind, rng);
     const event = shopTrip ? rollEvent(s, rng) : null;
     const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, claim, love, recolor, quiz: quizRes, broke, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
     if (stop && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
@@ -533,10 +536,35 @@
     return !!(it && it.limit && ((s.bought || {})[id] || 0) >= it.limit);
   }
 
+  // お店の品ぞろえを決める（行くたびにランダム）。持っている道具・服、売り切れの消耗品は並ばない
+  function rollStock(s, where, rng = Math.random) {
+    const b = B();
+    const per = b.SHOP_STOCK || { gear: 2, wear: 3, use: 2 };
+    const ids = [];
+    for (const kind of ['gear', 'wear', 'use']) {
+      const pool = b.ITEM_ORDER.filter((id) => {
+        const it = b.ITEMS[id];
+        return it.kind === kind && !it.noShop && (kind === 'use' ? !soldOut(s, id) : !s.gear[id]);
+      });
+      for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+      const pick = new Set(pool.slice(0, per[kind] || 0));
+      ids.push(...b.ITEM_ORDER.filter((id) => pick.has(id))); // 並びはいつもの順
+    }
+    s.stock = { where, ids };
+    return s.stock;
+  }
+  // いまのお店に並んでいる品（品ぞろえが決まっていない古いセーブでは、ぜんぶ並べる）
+  function stockOf(s, where) {
+    const b = B();
+    if (s.stock && s.stock.where === where && Array.isArray(s.stock.ids)) return s.stock.ids.filter((id) => b.ITEMS[id]);
+    return b.ITEM_ORDER.filter((id) => !b.ITEMS[id].noShop);
+  }
+
   function buy(s, id, where = 'shop') {
     if (where === 'pharmacy') return buyPharmacy(s, id);
     const it = B().ITEMS[id];
     if (!it || it.noShop) return { ok: false, why: '?' };
+    if (!stockOf(s, where).includes(id)) return { ok: false, why: '今日は売っていない' };
     if (it.kind !== 'use' && s.gear[id]) return { ok: false, why: 'もう持っている' };
     if (soldOut(s, id)) return { ok: false, why: '売り切れ' };
     const price = priceOf(id, where);
@@ -823,6 +851,6 @@
     return { place: rivalTimes.length + 1 - beaten, of: rivalTimes.length + 1 };
   }
 
-  NR.Game = { maxOf, wearBoost, cuteIfWorn, isQuiz, pickQuiz, quizAnswer, soldOut, STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
+  NR.Game = { rollStock, stockOf, maxOf, wearBoost, cuteIfWorn, isQuiz, pickQuiz, quizAnswer, soldOut, STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
   if (typeof module !== 'undefined') module.exports = NR;
 })();

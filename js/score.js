@@ -27,9 +27,41 @@
       of: o.of || 8,
       tryNo: o.tryNo || 1, // 同じねこで何回目のレースか
       stats: o.stats || null,
+      look: cleanLook(o.look), // レースのときの見た目（毛の色・服・リストバンド）
       auto: !!o.auto, // AUTO を使ったレース（この端末の記録だけに残す）
       at: new Date().toISOString(),
     };
+  }
+
+  // ---------------------------------------------------------------- 見た目
+  // { d: 毛の色（美容室で染めた色のキー or null）, w: [頭, 首, 体] の服のid, b: リストバンド }
+  // 知らない値は捨てる（みんなのランキングから読んだものも、ここを通してから使う）
+  const WEAR_SLOTS = ['head', 'neck', 'body'];
+  function cleanLook(x) {
+    if (!x || typeof x !== 'object') return null;
+    const bal = NR.BAL || {};
+    const items = bal.ITEMS || {}, dyes = bal.DYES || {};
+    const w = WEAR_SLOTS.map((slot, i) => {
+      const id = Array.isArray(x.w) ? x.w[i] : null;
+      const it = typeof id === 'string' && Object.prototype.hasOwnProperty.call(items, id) ? items[id] : null;
+      return it && it.kind === 'wear' && it.slot === slot ? id : null;
+    });
+    const d = typeof x.d === 'string' && Object.prototype.hasOwnProperty.call(dyes, x.d) ? x.d : null;
+    return { d, w, b: x.b === true || x.b === 1 };
+  }
+  // ゲームの状態から見た目を作る
+  function lookOf(s) {
+    const wear = (s && s.wear) || {};
+    return cleanLook({ d: s && s.dye, w: WEAR_SLOTS.map((k) => wear[k] || null), b: !!(s && s.gear && s.gear.wristband) });
+  }
+  // みんなのランキングの look 列（短い文字列）との変換
+  function lookToText(l) {
+    const c = cleanLook(l);
+    return c ? JSON.stringify(c) : null;
+  }
+  function lookFromText(t) {
+    if (typeof t !== 'string' || t.length > 120) return null;
+    try { return cleanLook(JSON.parse(t)); } catch (_) { return null; }
   }
 
   function readLocal() {
@@ -62,6 +94,7 @@
   // レースのときのステータス。テーブルに列があれば一緒に送る・読む（docs/ranking-stats.sql）
   const STAT_COLS = { hpMax: 'st_hp_max', speed: 'st_speed', power: 'st_power', cute: 'st_cute', clean: 'st_clean', bond: 'st_bond' };
   let statsOnline = true; // 列がないとわかったら false にして、ステータスなしで続ける
+  let lookOnline = true; // 見た目の列（look）がないとわかったら false にして、見た目なしで続ける（docs/ranking-look.sql）
   function statsOfRow(x) {
     if (!x || x[STAT_COLS.speed] == null) return null;
     const st = {};
@@ -86,12 +119,14 @@
   async function fetchTop(n = 20) {
     if (!onlineReady()) return { ok: false, why: 'off' };
     try {
-      const cols = 'player,cat_name,pattern,score,time_ms,place,created_at' + (statsOnline ? ',' + Object.values(STAT_COLS).join(',') : '');
+      const cols = 'player,cat_name,pattern,score,time_ms,place,created_at' + (statsOnline ? ',' + Object.values(STAT_COLS).join(',') : '') + (lookOnline ? ',look' : '');
       const r = await fetch(`${base()}?select=${cols}&order=time_ms.asc,created_at.asc&limit=${n}`, { headers: headers() });
+      if (!r.ok && r.status === 400 && lookOnline) { lookOnline = false; return fetchTop(n); } // 見た目の列がまだない
       if (!r.ok && r.status === 400 && statsOnline) { statsOnline = false; return fetchTop(n); } // ステータスの列がまだない
       if (!r.ok) return { ok: false, why: 'http ' + r.status };
       const list = await r.json();
-      list.forEach((x) => (x.stats = statsOfRow(x)));
+      if (!Array.isArray(list)) return { ok: false, why: 'data' };
+      list.forEach((x) => { x.stats = statsOfRow(x); x.look = lookFromText(x.look); });
       return { ok: true, list };
     } catch (e) {
       return { ok: false, why: 'net' };
@@ -104,9 +139,12 @@
     const row = { player: p, cat_name: rec.name.slice(0, 10) || 'ねこ', pattern: rec.pattern, score: rec.score, time_ms: Math.round(rec.time * 1000), place: rec.place, version: rec.v };
     const withStats = statsOnline && rec.stats ? Object.assign({}, row) : null;
     if (withStats) for (const k in STAT_COLS) withStats[STAT_COLS[k]] = Math.max(0, Math.min(999, Math.round(Number(rec.stats[k]) || 0))); // 表の決まり（0〜999）に合わせる
+    const lookText = lookToText(rec.look);
+    const withLook = withStats && lookOnline && lookText ? Object.assign({}, withStats, { look: lookText }) : null;
     const post = (body) => fetch(base(), { method: 'POST', headers: Object.assign(headers(), { Prefer: 'return=minimal' }), body: JSON.stringify(body) });
     try {
-      let r = await post(withStats || row);
+      let r = await post(withLook || withStats || row);
+      if (!r.ok && r.status === 400 && withLook) { lookOnline = false; r = await post(withStats); } // 見た目の列がまだない
       if (!r.ok && r.status === 400 && withStats) { statsOnline = false; r = await post(row); } // ステータスの列がまだない
       return r.ok ? { ok: true } : { ok: false, why: 'http ' + r.status };
     } catch (e) {
@@ -114,6 +152,6 @@
     }
   }
 
-  NR.Score = { STAT_COLS, statsOfRow, scoreOf, makeRecord, readLocal, addLocal, topOf, onlineReady, fetchTop, submit, cleanPlayer, PLACE_POINT };
+  NR.Score = { STAT_COLS, statsOfRow, cleanLook, lookOf, lookToText, lookFromText, scoreOf, makeRecord, readLocal, addLocal, topOf, onlineReady, fetchTop, submit, cleanPlayer, PLACE_POINT };
   if (typeof module !== 'undefined') module.exports = NR;
 })();

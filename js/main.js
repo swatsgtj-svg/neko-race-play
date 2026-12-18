@@ -877,8 +877,12 @@
           const old = recycle ? `<s class="old">${it.price}円</s>` : '';
           return `<div class="item"><b>${it.name}${tag}</b><span class="d">${d}</span><button class="btn ${can ? 'primary' : ''}" data-buy="${id}" ${can ? '' : 'disabled'}>${old}${price}円</button></div>`;
         };
-        const group = (title, kind) => `<h4 class="shop-h">${title}</h4><div class="items">${B.ITEM_ORDER.filter((id) => B.ITEMS[id].kind === kind && !B.ITEMS[id].noShop).map(row).join('')}</div>`;
-        $('m-body').innerHTML = `<p class="small muted">${recycle ? 'ぜんぶ<b>半額</b>！ ' : ''}所持金 <b>${state.money}円</b>。服は買うとすぐ身につけます（持ち物から着がえられます）。</p>`
+        const stock = G.stockOf(state, where);
+        const group = (title, kind) => {
+          const ids = stock.filter((id) => B.ITEMS[id].kind === kind);
+          return `<h4 class="shop-h">${title}</h4><div class="items">${ids.length ? ids.map(row).join('') : '<p class="small muted">今日は並んでいません</p>'}</div>`;
+        };
+        $('m-body').innerHTML = `<p class="small muted">${recycle ? 'ぜんぶ<b>半額</b>！ ' : ''}所持金 <b>${state.money}円</b>。品ぞろえは来るたびに変わります。服は買うとすぐ身につけます（持ち物から着がえられます）。</p>`
           + group('トレーニング道具（ずっと効く・レースでも役立つ）', 'gear') + group('おしゃれ（身につけると可愛くなる）', 'wear') + group('消耗品', 'use');
       };
       $('m-title').textContent = recycle ? 'リサイクルショップ' : 'ねこ用品のお店';
@@ -1286,10 +1290,11 @@
   function recDetailHtml(o) {
     const pat = NR.PATTERNS[o.pattern] ? NR.PATTERNS[o.pattern].name : '';
     const head = `<div class="rec-head">${esc(o.name)}${pat ? `（${esc(pat)}）` : ''}${o.place ? `・レース${o.place}位` : ''}${o.auto ? ' <span class="tag auto">AUTO</span>' : ''}</div>`;
-    if (!o.stats) return `${head}<p class="small muted">この記録にはステータスが残っていません。</p>`;
-    return `${head}<div class="rec-stats">${REC_STATS.map(([k, l]) => `<span><i>${l}</i><b>${o.stats[k] == null ? '−' : Math.floor(o.stats[k])}</b></span>`).join('')}</div>`;
+    const lookBox = `<div class="rec-look-box"></div>${o.look ? '' : '<p class="small muted center">この記録には服や毛の色が残っていません（柄だけ）。</p>'}`;
+    if (!o.stats) return `${head}${lookBox}<p class="small muted">この記録にはステータスが残っていません。</p>`;
+    return `${head}${lookBox}<div class="rec-stats">${REC_STATS.map(([k, l]) => `<span><i>${l}</i><b>${o.stats[k] == null ? '−' : Math.floor(o.stats[k])}</b></span>`).join('')}</div>`;
   }
-  function toggleRecRow(tr, html) {
+  function toggleRecRow(tr, html, o) {
     const next = tr.nextElementSibling;
     tr.parentNode.querySelectorAll('tr.rec-detail').forEach((d) => d.remove());
     tr.parentNode.querySelectorAll('tr.open').forEach((d) => d.classList.remove('open'));
@@ -1299,6 +1304,74 @@
     d.innerHTML = `<td colspan="${tr.children.length}">${html}</td>`;
     tr.after(d);
     tr.classList.add('open');
+    const box = d.querySelector('.rec-look-box');
+    if (box && o) showLook(box, o);
+  }
+
+  // 記録の猫の見た目（小さな3Dでくるくる回す）。描く道具は1つだけ作って使い回す
+  const lookView = { r: null, scene: null, cam: null, cat: null, opts: null, failed: false };
+  function lookViewInit() {
+    if (lookView.r) return true;
+    if (lookView.failed) return false;
+    try {
+      const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+      r.setSize(200, 170);
+      r.outputEncoding = THREE.sRGBEncoding;
+      r.setClearColor(0x000000, 0);
+      r.domElement.className = 'rec-look';
+      const scene = new THREE.Scene();
+      scene.add(new THREE.HemisphereLight(0xfffbeb, 0xc7bfb5, 0.85));
+      const dir = new THREE.DirectionalLight(0xfff7ed, 0.9);
+      dir.position.set(3, 6, 5);
+      scene.add(dir);
+      const rim = new THREE.DirectionalLight(0xfde68a, 0.35);
+      rim.position.set(-4, 3, -4);
+      scene.add(rim);
+      Object.assign(lookView, { r, scene, cam: new THREE.PerspectiveCamera(30, 200 / 170, 0.05, 50) });
+      return true;
+    } catch (e) {
+      lookView.failed = true; // 3Dが使えないときは見た目なしで、ステータスだけ出す
+      return false;
+    }
+  }
+  function dropLookCat() {
+    const c = lookView.cat;
+    if (!c) return;
+    lookView.scene.remove(c.root);
+    c.root.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      ms.forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); });
+    });
+    lookView.cat = null;
+  }
+  function showLook(box, o) {
+    if (!lookViewInit()) { box.remove(); return; }
+    dropLookCat();
+    const look = S.cleanLook(o.look) || { d: null, w: [null, null, null], b: false };
+    const power = o.stats && Number.isFinite(Number(o.stats.power)) ? Number(o.stats.power) : 0;
+    const c = NR.createCat(NR.PATTERNS[o.pattern] ? o.pattern : 'mike', { dye: look.d, shadows: false });
+    c.setBuild(power);
+    c.setGear({ wristband: look.b }, { head: look.w[0], neck: look.w[1], body: look.w[2] });
+    lookView.opts = { bipedal: power >= 26 };
+    lookView.cat = c;
+    lookView.scene.add(c.root);
+    // 一度ポーズを決めてから、猫がちょうど入るようにカメラを置く
+    c.animate(0, 1, 'stand', lookView.opts);
+    c.root.updateMatrixWorld(true);
+    const sphere = new THREE.Box3().setFromObject(c.root).getBoundingSphere(new THREE.Sphere());
+    const dist = (sphere.radius * 1.12) / Math.sin(THREE.MathUtils.degToRad(lookView.cam.fov / 2));
+    lookView.cam.position.set(sphere.center.x, sphere.center.y + sphere.radius * 0.35, sphere.center.z + dist);
+    lookView.cam.lookAt(sphere.center);
+    box.appendChild(lookView.r.domElement);
+  }
+  function tickLook(t, dt) {
+    if (!lookView.cat) return;
+    if (!lookView.r.domElement.isConnected) { dropLookCat(); return; } // 記録をとじた
+    lookView.cat.root.rotation.y = t * 0.7;
+    lookView.cat.animate(t, dt, 'stand', lookView.opts);
+    lookView.r.render(lookView.scene, lookView.cam);
   }
   function recordsModal() {
     const list = S.readLocal();
@@ -1308,14 +1381,14 @@
       ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>ねこ</th><th>日付</th></tr>${top.map((r, i) => `<tr class="tap" data-rec="l${i}"><td>${i + 1}</td><td><b>${r.time.toFixed(2)}秒</b>${r.auto ? ' <span class="tag auto">AUTO</span>' : ''}</td><td>${esc(r.name)}</td><td>${fmtDate(r.at)}</td></tr>`).join('')}</table><p class="small muted">これまでのレース ${list.length}回</p>`
       : '<p class="small muted">まだ記録がありません。レースを走ると、ここに残ります。</p>';
     const online = S.onlineReady();
-    modal('きろく', `<h3 class="sec">この端末の記録</h3>${localHtml}${online ? '<h3 class="sec">みんなのランキング</h3><div id="online-rank"><p class="small muted">読みこみ中…</p></div>' : ''}<p class="small muted">レースのタイムが速い順にならびます。行をタッチすると、そのときのステータスが見られます</p>`, [{ label: 'とじる', primary: true }]);
+    modal('きろく', `<h3 class="sec">この端末の記録</h3>${localHtml}${online ? '<h3 class="sec">みんなのランキング</h3><div id="online-rank"><p class="small muted">読みこみ中…</p></div>' : ''}<p class="small muted">レースのタイムが速い順にならびます。行をタッチすると、そのときの猫の姿とステータスが見られます</p>`, [{ label: 'とじる', primary: true }]);
     const body = $('m-body');
     body.onclick = (e) => {
       const tr = e.target.closest('tr.tap');
       if (!tr || !body.contains(tr)) return;
       const key = tr.dataset.rec, i = Number(key.slice(1));
-      if (key[0] === 'l' && top[i]) toggleRecRow(tr, recDetailHtml(top[i]));
-      else if (key[0] === 'o' && onlineList[i]) { const x = onlineList[i]; toggleRecRow(tr, recDetailHtml({ name: x.cat_name, pattern: x.pattern, place: x.place, stats: x.stats })); }
+      if (key[0] === 'l' && top[i]) toggleRecRow(tr, recDetailHtml(top[i]), top[i]);
+      else if (key[0] === 'o' && onlineList[i]) { const x = onlineList[i]; const o = { name: x.cat_name, pattern: x.pattern, place: x.place, stats: x.stats, look: x.look }; toggleRecRow(tr, recDetailHtml(o), o); }
     };
     if (online) {
       S.fetchTop(20).then((r) => {
@@ -1344,6 +1417,7 @@
     const rec = S.makeRecord({
       name: state.name, pattern: state.pattern, time: sim.t, place, of: rows.length, tryNo: state.raceTries, auto: race.usedAuto,
       stats: { hpMax: Math.round(state.hpMax), speed: Math.round(state.speed), power: Math.round(state.power), cute: Math.round(G.cuteOf(state)), clean: Math.round(state.clean), bond: Math.round(state.bond) },
+      look: S.lookOf(state),
     });
     const loc = S.addLocal(rec);
     state.phase = 'done';
@@ -1389,6 +1463,7 @@
       if ((pose === 'sleep' || pose === 'sick') && Math.floor(t * 0.7) !== loop.z) { loop.z = Math.floor(t * 0.7); popAtCat(pose === 'sick' ? 'うーん…' : 'Zzz', '#c7d2fe'); }
     }
     world.render();
+    tickLook(t, dt);
   }
 
   goTitle();

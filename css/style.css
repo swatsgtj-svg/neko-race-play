@@ -205,6 +205,9 @@ textarea.code { width: 100%; font: 13px/1.4 ui-monospace, Menlo, Consolas, monos
 .ranking.scores tr.tap:active td, .ranking.scores tr.open td { background: #fff3e6; }
 .ranking.scores tr.rec-detail td { background: #fffaf3; padding: 8px 6px 10px; text-align: left; color: var(--ink); font-weight: 400; }
 .rec-head { font-weight: 800; font-size: 13px; margin-bottom: 6px; }
+.rec-look-box { display: flex; justify-content: center; margin: 2px 0 6px; }
+.rec-look { width: 200px; height: 170px; border-radius: 12px; background: radial-gradient(ellipse at 50% 70%, #fff7ea 0%, #f3e6d3 70%, #ead9c1 100%); }
+.small.center { text-align: center; }
 .rec-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 8px; }
 .rec-stats span { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; border-bottom: 1px dashed var(--line); padding: 2px 0; }
 .rec-stats i { font-style: normal; color: var(--muted); }
