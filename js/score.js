@@ -103,7 +103,7 @@
     if (!p) return { ok: false, why: 'name' };
     const row = { player: p, cat_name: rec.name.slice(0, 10) || 'ねこ', pattern: rec.pattern, score: rec.score, time_ms: Math.round(rec.time * 1000), place: rec.place, version: rec.v };
     const withStats = statsOnline && rec.stats ? Object.assign({}, row) : null;
-    if (withStats) for (const k in STAT_COLS) withStats[STAT_COLS[k]] = Math.round(Number(rec.stats[k]) || 0);
+    if (withStats) for (const k in STAT_COLS) withStats[STAT_COLS[k]] = Math.max(0, Math.min(999, Math.round(Number(rec.stats[k]) || 0))); // 表の決まり（0〜999）に合わせる
     const post = (body) => fetch(base(), { method: 'POST', headers: Object.assign(headers(), { Prefer: 'return=minimal' }), body: JSON.stringify(body) });
     try {
       let r = await post(withStats || row);

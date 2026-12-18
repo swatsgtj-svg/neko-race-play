@@ -487,8 +487,9 @@
     $('hp-bar').style.width = `${(s.hp / s.hpMax) * 100}%`;
     $('hp-bar').style.background = s.hp < s.hpMax * 0.25 ? '#d9534f' : s.hp < s.hpMax * 0.5 ? '#e0a400' : '';
     $('hp-val').textContent = `${Math.floor(s.hp)} / ${Math.floor(s.hpMax)}`;
+    // 体力MAX・速さ・強さ・可愛さは上限なし。バーは STAT_MAX（目安）でいっぱいになり、数字はそのまま伸びる
     const rows = [['hpMax', s.hpMax, B.STAT_MAX], ['speed', s.speed, B.STAT_MAX], ['power', s.power, B.STAT_MAX], ['cute', G.cuteOf(s), B.STAT_MAX], ['clean', s.clean, B.CLEAN_MAX || B.STAT_MAX], ['bond', s.bond, 100]];
-    $('stats').innerHTML = rows.map(([k, v, mx]) => `<div class="stat"><span class="n">${G.STAT_LABEL[k]}</span><span class="val">${Math.floor(v)}</span><span class="mini"><i style="width:${(v / mx) * 100}%;background:${STAT_COLOR[k]}"></i></span></div>`).join('');
+    $('stats').innerHTML = rows.map(([k, v, mx]) => `<div class="stat"><span class="n">${G.STAT_LABEL[k]}</span><span class="val">${Math.floor(v)}</span><span class="mini"><i style="width:${Math.min(100, (v / mx) * 100)}%;background:${STAT_COLOR[k]}"></i></span></div>`).join('');
     $('actions').innerHTML = B.ACTION_ORDER.map((a) => {
       const c = G.canDo(s, a);
       const name = a === 'sleep' && slot.sleepOnly ? 'おやすみ' : B.ACTIONS[a].name.replace('猫カフェでバイト', state.manager ? 'バイト（店長）' : 'バイト');
@@ -603,6 +604,12 @@
       const why = fin.sick === 'tired' ? '体力が0になって倒れてしまった…' : '体がよごれていたせいか、病気になってしまった…';
       const resume = state.phase === 'train' ? `${G.dayLabel(state)} ${G.slotOf(state).label}` : 'レースの日';
       await modal('病気で寝込んだ', `<p>${why}</p><p>半日ゆっくり休みます。<b>${esc(resume)}</b> から再開、体力は半分まで回復。</p>`, [{ label: 'お大事に', primary: true }]);
+    }
+    if (fin.claim) {
+      pose = 'sick';
+      chime([392, 349.23, 293.66]);
+      const resume = state.phase === 'train' ? `${G.dayLabel(state)} ${G.slotOf(state).label}` : 'レースの日';
+      await modal('クレーマーに当たった…', `<p>店長として、お客さんのきびしいクレームに長いあいだ対応した…。心がくたくたになってしまった。</p><p>半日ゆっくり休みます。<b>${esc(resume)}</b> から再開。</p>`, [{ label: 'つかれた…', primary: true }]);
     }
     for (const ev of fin.events) {
       if (ev.type === 'morning') {
@@ -775,8 +782,10 @@
           const it = B.ITEMS[id];
           const price = G.priceOf(id, where);
           const owned = it.kind === 'use' ? state.bag[id] || 0 : state.gear[id];
-          const can = it.kind === 'use' ? state.money >= price : !owned && state.money >= price;
-          const tag = it.kind === 'use' ? `<span class="tag">×${owned}</span>` : owned ? '<span class="tag">持っている</span>' : '';
+          const sold = G.soldOut(state, id);
+          const left = it.limit ? it.limit - ((state.bought || {})[id] || 0) : null;
+          const can = it.kind === 'use' ? !sold && state.money >= price : !owned && state.money >= price;
+          const tag = (it.kind === 'use' ? `<span class="tag">×${owned}</span>` : owned ? '<span class="tag">持っている</span>' : '') + (sold ? '<span class="tag">売り切れ</span>' : left != null ? `<span class="tag">のこり${left}個</span>` : '');
           const d = it.kind === 'wear' ? `${B.WEAR_SLOTS[it.slot]}につける　かわいさ ${'♥'.repeat(cuteLevel(it))}` : it.desc;
           const old = recycle ? `<s class="old">${it.price}円</s>` : '';
           return `<div class="item"><b>${it.name}${tag}</b><span class="d">${d}</span><button class="btn ${can ? 'primary' : ''}" data-buy="${id}" ${can ? '' : 'disabled'}>${old}${price}円</button></div>`;

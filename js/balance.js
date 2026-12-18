@@ -5,7 +5,10 @@
   const NR = (window.NR = window.NR || {});
 
   NR.BAL = {
-    STAT_MAX: 40, // パラメータの上限（体力MAX・速さ・強さ・可愛さ）
+    // 体力MAX・速さ・強さ・可愛さには上限なし（12/18〜）。STAT_MAX は「よく育った」の目安で、
+    // 画面のバーの長さ・猫の筋肉の見た目・人間エリアで運んでもらう距離の基準に使う（越えても上がり続ける）
+    STAT_MAX: 40,
+    STAT_CAP: null, // 上限（null で上限なし）
     CLEAN_MAX: 20, // 清潔感の上限
     // 能力が高いほど伸びにくい: 実際の上がり幅 = 上がり幅 × max(growthMin, 1 - 今の値 / growthDiv)
     growthDiv: 52,
@@ -81,14 +84,15 @@
       // バイトを続けるとお客さんからもらえる（お店では売っていない）
       idol: { name: 'アイドル衣装', kind: 'wear', slot: 'body', cute: 3, price: 0, noShop: true },
       protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: 'このあと3回の散歩・登る・格闘の効き目が2倍' },
-      drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）' },
+      drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）', limit: 3 }, // limit: 1回のゲームで買える数（売り切れたら補充なし）
       karikari: { name: '高級カリカリ', kind: 'use', price: 100, desc: '次の「食べる」で元気満タン、体もじょうぶに' },
     },
     ITEM_ORDER: ['wristband', 'shoes', 'jersey', 'roller', 'ribbon', 'knit', 'crown', 'bell', 'bowtie', 'pearl', 'tshirt', 'sweater', 'cape', 'idol', 'protein', 'drink', 'karikari'],
 
     // バイトを続けたごほうび（バイトをした回数で）
     // idolAt 回: お客さんからアイドル衣装 / managerAt 回: 店長に昇格（バイト代が managerMult 倍、体力の減りは managerHp）/ goodsAt 回: グッズ販売（毎朝 goodsDaily 円）
-    JOB_PERKS: { idolAt: 4, managerAt: 6, managerMult: 4, managerHp: -8, goodsAt: 8, goodsDaily: 500 },
+    // claimChance: 店長のときバイトでクレーマーに当たる確率。当たると心がつかれて claimHours 時間休む
+    JOB_PERKS: { idolAt: 4, managerAt: 6, managerMult: 4, managerHp: -8, goodsAt: 8, goodsDaily: 500, claimChance: 0.15, claimHours: 12 },
     WEAR_SLOTS: { head: '頭', neck: '首', body: '体' },
     PROTEIN_USES: 3, // 筋肉サプリが効く回数
 
@@ -185,7 +189,7 @@
       climbBase: 0.3, // 登る速さ(m/秒) = climbBase + 速さ × climbPerSpeed + 強さ × climbPerPower
       climbPerSpeed: 0.025,
       climbPerPower: 0.025,
-      humanCarryMax: 40, // 可愛さ40のとき人間が運んでくれる距離（可愛さに比例、最低1m）
+      humanCarryMax: 40, // 可愛さ40のとき人間が運んでくれる距離（可愛さに比例、最低1m。40を越えても伸び、人間エリアの長さまで）
       pushBase: 0.6, // 岩を押す速さ(m/秒) = pushBase + 強さ × pushPerPower
       pushPerPower: 0.07,
       runBase: 3.0, // 走る速さ(m/秒) = runBase + 速さ × runPerSpeed

@@ -26,6 +26,7 @@
       gear: {}, // 持っている道具・服（id: true）
       wear: { head: null, neck: null, body: null }, // 身につけている服
       bag: { protein: 0, drink: 0, karikari: 0 },
+      bought: {}, // 数に限りのある品を買った数（id: 個数）
       buff: { protein: 0, karikari: false }, // protein はあと何回効くか
       petAt: null, // 最後に好きな場所をなでてもらった時間帯
       pending: null, // お店に寄っている途中の行動（買い物が終わったら時間を進める）
@@ -50,8 +51,9 @@
     for (const k in s.wear || {}) { const it = s.wear[k] && B().ITEMS[s.wear[k]]; if (it) c += it.cute; }
     return c;
   }
-  const maxOf = (k) => (k === 'clean' ? B().CLEAN_MAX || B().STAT_MAX : B().STAT_MAX);
-  const cuteOf = (s) => clamp(s.cute + wearCute(s), 0, B().STAT_MAX);
+  // 上限。清潔感は0〜20、ほかの能力（体力MAX・速さ・強さ・可愛さ）は上限なし
+  const maxOf = (k) => (k === 'clean' ? B().CLEAN_MAX || 20 : B().STAT_CAP || Infinity);
+  const cuteOf = (s) => clamp(s.cute + wearCute(s), 0, maxOf('cute'));
   // レースに出す能力（服の可愛さこみ）
   // 道具のレース本番での効果（倍率をかけ合わせる）
   function raceMods(s) {
@@ -255,7 +257,8 @@
     if (act === 'climb' && rng() < 0.1) { s.hp -= 2; notes.push('足をすべらせて、ちょっと痛かった…'); }
     if (act === 'job' && rng() < (b.ACTIONS.job.tipChance || 0.15)) { s.money += b.ACTIONS.job.tip || 20; s.bond = clamp(s.bond + 2, 0, 100); notes.push('常連さんからチップをもらった！'); }
 
-    // バイトを続けたごほうび
+    // バイトを続けたごほうび（店長になる前のバイトかどうかを先に覚えておく）
+    const wasManager = !!s.manager;
     const perks = act === 'job' ? jobPerks(s) : [];
 
     let sick = null;
@@ -267,6 +270,9 @@
     } else if (act !== 'sleep' && rng() < sickChance(s)) {
       sick = 'dirty';
     }
+    // 店長のバイトで、たまにクレーマーに当たる（心がつかれて半日休む）。病気のときは病気のほうを優先
+    const jp = b.JOB_PERKS || {};
+    const claim = !sick && act === 'job' && wasManager && rng() < (jp.claimChance || 0);
 
     // お店に寄る行動（ショッピング、散歩でリサイクルショップ・激やば薬屋に着いたとき）は、
     // お店の前にその時間帯の出来事（お金を拾う など）を起こし、買い物が終わってから時間を進める。
@@ -274,9 +280,9 @@
     // ケンカのときも、勝ち負けが決まるまで時間を進めない
     const shopTrip = act === 'shop' || !!(place && place.shop);
     const stop = shopTrip || !!brawl;
-    s.pending = { act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null };
+    s.pending = { act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null, claim };
     const event = shopTrip ? rollEvent(s, rng) : null;
-    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
+    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, claim, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
     if (stop && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
     if (brawl) res.brawlResult = resolveBrawl(s, rng() < b.BRAWL.autoWinRate);
     const fin = finishAction(s, rng, !shopTrip);
@@ -298,10 +304,12 @@
     const slotBefore = pd.slot;
     const dayBefore = pd.day;
     const events = [];
-    if (sick || pd.injured) {
+    const claim = !sick && !pd.injured && !!pd.claim;
+    if (sick || pd.injured || claim) {
       if (sick) s.sickCount += 1;
+      if (claim) s.claimCount = (s.claimCount || 0) + 1;
       const endAbs = (s.day - 1) * 24 + b.SLOTS[s.slot].end;
-      s.sickUntil = endAbs + (sick ? b.SICK.hours : b.BRAWL.lose.hours);
+      s.sickUntil = endAbs + (sick ? b.SICK.hours : pd.injured ? b.BRAWL.lose.hours : (b.JOB_PERKS.claimHours || 12));
       advanceTo(s, (d, i) => absHour(d, i) >= s.sickUntil, events);
       if (sick) s.hp = Math.max(s.hp, Math.round(s.hpMax * b.SICK.recoverRate));
       else s.hp = Math.max(s.hp, 1);
@@ -313,10 +321,10 @@
       advanceTo(s, (d, i) => d > dayBefore || i > slotBefore, events);
     }
     const after = snapshot(s);
-    s.history.push({ day: dayBefore, slot: slotBefore, act: pd.act, sick: !!sick, bored: pd.bored });
+    s.history.push({ day: dayBefore, slot: slotBefore, act: pd.act, sick: !!sick, bored: pd.bored, claim });
     // 新しい時間帯のランダムな出来事
     const event = rollAfter ? rollEvent(s, rng) : null;
-    return { events, event, after, sick, injured: !!pd.injured };
+    return { events, event, after, sick, injured: !!pd.injured, claim };
   }
 
   // ケンカの結果を反映する（勝ち: 強さが少し上がる / 負け: 怪我をして休む）
@@ -414,16 +422,24 @@
     return where === 'recycle' ? Math.floor(it.price * b.RECYCLE_RATE) : it.price;
   }
 
+  // 数に限りのある品（またたびドリンク）が売り切れか。ふつうのお店とリサイクルショップで合わせて数える
+  function soldOut(s, id) {
+    const it = B().ITEMS[id];
+    return !!(it && it.limit && ((s.bought || {})[id] || 0) >= it.limit);
+  }
+
   function buy(s, id, where = 'shop') {
     if (where === 'pharmacy') return buyPharmacy(s, id);
     const it = B().ITEMS[id];
     if (!it || it.noShop) return { ok: false, why: '?' };
     if (it.kind !== 'use' && s.gear[id]) return { ok: false, why: 'もう持っている' };
+    if (soldOut(s, id)) return { ok: false, why: '売り切れ' };
     const price = priceOf(id, where);
     if (s.money < price) return { ok: false, why: 'お金が足りない' };
     s.money -= price;
     if (it.kind === 'use') s.bag[id] = (s.bag[id] || 0) + 1;
     else s.gear[id] = true;
+    if (it.limit) { s.bought = s.bought || {}; s.bought[id] = (s.bought[id] || 0) + 1; }
     // 服は、その場所が空いているか今よりかわいければすぐ着る
     if (it.kind === 'wear') {
       const cur = s.wear[it.slot] && B().ITEMS[s.wear[it.slot]];
@@ -511,7 +527,8 @@
       this.staminaMax = r.staminaBase + stats.hpMax * r.staminaPerHpMax;
       this.stamina = this.staminaMax;
       this.carry = null; // 人間に運ばれている途中
-      this.carryDist = 1 + (r.humanCarryMax - 1) * (stats.cute / B().STAT_MAX);
+      const humanLen = (r.course.find((c) => c.type === 'human') || {}).len || Infinity;
+      this.carryDist = Math.min(humanLen, 1 + (r.humanCarryMax - 1) * (stats.cute / B().STAT_MAX));
       this.mods = Object.assign({ run: 1, dig: 1, climb: 1, push: 1, stamina: 1 }, stats.mods || {});
       this.staminaMax *= this.mods.stamina;
       this.stamina = this.staminaMax;
@@ -695,6 +712,6 @@
     return { place: rivalTimes.length + 1 - beaten, of: rivalTimes.length + 1 };
   }
 
-  NR.Game = { maxOf, STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
+  NR.Game = { maxOf, soldOut, STATS, STAT_LABEL, newGame, cuteOf, wearCute, raceStats, raceMods, rivalStats, priceOf, pet, equip, unequip, slotOf, dayLabel, canDo, preview, doAction, finishAction, resolveBrawl, brawlPlan, dodgeOf, buy, useItem, sickChance, boredChance, growthMult, streakNext, RaceSim, makeRivals, stepRival, rank, clamp };
   if (typeof module !== 'undefined') module.exports = NR;
 })();
