@@ -55,7 +55,7 @@
       climb: { name: '登る', desc: '速さ大', hp: -8, gain: { speed: 3, clean: -1 } },
       shop: { name: 'ショッピング', desc: 'お買い物', hp: -2 }, // お店が開く。能力は上がらない
       fight: { name: '格闘', desc: '強さ大', hp: -8, gain: { power: 3, clean: -1 } },
-      job: { name: '猫カフェでバイト', desc: 'お金', hp: -4, moneyBase: 120, moneyPerCute: 6, streakMoney: 30, tipChance: 0.15, tip: 40 },
+      job: { name: '猫カフェでバイト', desc: 'お金', hp: -4, gain: { clean: -2 }, moneyBase: 120, moneyPerCute: 6, streakMoney: 30, tipChance: 0.15, tip: 40 },
     },
     ACTION_ORDER: ['sleep', 'eat', 'walk', 'clean', 'climb', 'shop', 'fight', 'job'],
 
