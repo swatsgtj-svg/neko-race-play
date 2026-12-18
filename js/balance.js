@@ -102,9 +102,9 @@
     RECYCLE_RATE: 0.5, // リサイクルショップの値段（ふつうの値段に対する割合）
     // 激やば薬屋のサプリ。その場で飲み、伸びにくさに関係なく大きく上がる。副作用で清潔感が下がる。
     PHARMACY: {
-      mukimuki: { name: 'ムキムキZ', price: 450, desc: '強さがものすごく上がる…らしい。変な汗が出る', eff: { power: 5, clean: -3 } },
-      hayaashi: { name: 'ハヤアシX', price: 450, desc: '足がものすごく速くなる…らしい。変な汗が出る', eff: { speed: 5, clean: -3 } },
-      tafu: { name: 'タフネスDX', price: 400, desc: 'ものすごくタフになる…らしい。変な汗が出る', eff: { hpMax: 5, clean: -3 } },
+      mukimuki: { name: 'ムキムキZ', price: 450, desc: '強さがものすごく上がる…らしい。変な汗が出る', eff: { power: 7.5, clean: -3 } },
+      hayaashi: { name: 'ハヤアシX', price: 450, desc: '足がものすごく速くなる…らしい。変な汗が出る', eff: { speed: 7.5, clean: -3 } },
+      tafu: { name: 'タフネスDX', price: 400, desc: 'ものすごくタフになる…らしい。変な汗が出る', eff: { hpMax: 7.5, clean: -3 } },
     },
     PHARMACY_ORDER: ['mukimuki', 'hayaashi', 'tafu'],
 
