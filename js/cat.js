@@ -529,6 +529,107 @@
       wearMeshes.cape = g;
       torso.add(g);
     }
+    // 体: アイドル衣装（バイトのごほうび。お店では売っていない。とびきり派手）
+    let idolSpark = null;
+    {
+      const g = new THREE.Group();
+      // ラメ入りのピンクのドレス
+      const sparkleTex = (() => {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const x = c.getContext('2d');
+        const grd = x.createLinearGradient(0, 0, 0, 128);
+        grd.addColorStop(0, '#ff5fa8'); grd.addColorStop(0.5, '#ff86c1'); grd.addColorStop(1, '#e83e8c');
+        x.fillStyle = grd; x.fillRect(0, 0, 128, 128);
+        let seed = 7;
+        const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+        for (let i = 0; i < 140; i++) {
+          x.fillStyle = ['#ffffff', '#ffe27a', '#ffd1ea'][i % 3];
+          x.beginPath(); x.arc(rnd() * 128, rnd() * 128, 0.8 + rnd() * 1.8, 0, Math.PI * 2); x.fill();
+        }
+        return new THREE.CanvasTexture(c);
+      })();
+      const dress = bodyWear(Math.PI * 0.16, Math.PI * 0.66, 1.08, std(0xffffff, { map: sparkleTex, roughness: 0.25, metalness: 0.35, emissive: 0x5a0f35, emissiveIntensity: 0.35, side: THREE.DoubleSide }));
+      g.add(dress);
+      // 金のふち（首元）
+      const gold = std(0xf6c945, { metalness: 0.75, roughness: 0.25, emissive: 0x4a3300, emissiveIntensity: 0.4 });
+      const edge = (theta, r, tube, material) => {
+        const tr = new THREE.Mesh(new THREE.TorusGeometry(0.36 * Math.sin(theta) * r, tube, 8, 48), material);
+        tr.position.z = 0.36 * Math.cos(theta) * r;
+        return tr;
+      };
+      g.add(edge(Math.PI * 0.16, 1.09, 0.014, gold));
+      // おしりのフリル（ピンクと白の重ね）
+      const frillMat = (c) => std(c, { roughness: 0.6, side: THREE.DoubleSide });
+      [[0.82, 1.12, 0xff6fb5], [0.85, 1.17, 0xffffff], [0.88, 1.2, 0xff9fd0]].forEach(([th, r, c], i) => {
+        const ring = new THREE.Group();
+        const n = 18;
+        for (let k = 0; k < n; k++) {
+          const a = (k / n) * Math.PI * 2 + i * 0.17;
+          const f = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.09, 6, 1, true), frillMat(c));
+          const rad = 0.36 * Math.sin(Math.PI * th) * r;
+          f.position.set(Math.cos(a) * rad, Math.sin(a) * rad, 0);
+          f.rotation.x = -Math.PI / 2; // 後ろ向きにひらひら
+          ring.add(f);
+        }
+        ring.position.z = 0.36 * Math.cos(Math.PI * th) * r;
+        g.add(ring);
+      });
+      g.add(edge(Math.PI * 0.8, 1.1, 0.016, gold));
+      // 星のかざり（背中と両わき）。胴体ののびを打ち消して形をくずさない
+      const starShape = (() => {
+        const sh = new THREE.Shape();
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2 - Math.PI / 2;
+          const rr = k % 2 ? 0.035 : 0.08;
+          if (k) sh.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); else sh.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        return sh;
+      })();
+      const starGeo = new THREE.ExtrudeGeometry(starShape, { depth: 0.015, bevelEnabled: false });
+      const starAt = (pos, rotY, rotX, s) => {
+        const holder = new THREE.Group(); // 胴体ののびを打ち消す入れもの
+        holder.position.set(...pos);
+        holder.scale.set(1 / 0.86, 1 / 0.88, 1 / 1.48);
+        const st = new THREE.Mesh(starGeo, gold);
+        st.rotation.set(rotX, rotY, 0);
+        st.scale.setScalar(s);
+        holder.add(st);
+        g.add(holder);
+      };
+      starAt([0.4, 0.05, 0.02], Math.PI / 2, 0, 1);
+      starAt([-0.4, 0.05, 0.02], -Math.PI / 2, 0, 1);
+      starAt([0, 0.41, -0.05], 0, -Math.PI / 2, 1.3);
+      // 背中の大きなリボン
+      const bowMat = std(0xff3f93, { roughness: 0.35, metalness: 0.2 });
+      const bow = new THREE.Group();
+      [-1, 1].forEach((sd) => {
+        const w = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.15, 12), bowMat);
+        w.rotation.z = sd * Math.PI / 2;
+        w.position.x = sd * 0.075;
+        bow.add(w);
+      });
+      bow.add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), gold));
+      bow.position.set(0, 0.35, -0.22);
+      bow.scale.set(1 / 0.86, 1 / 0.88, 1 / 1.48);
+      g.add(bow);
+      // まわりできらきら光るつぶ
+      idolSpark = new THREE.Group();
+      const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfff3a0 });
+      const sg = new THREE.OctahedronGeometry(0.022, 0);
+      for (let k = 0; k < 9; k++) {
+        const sp = new THREE.Mesh(sg, sparkMat);
+        const a = (k / 9) * Math.PI * 2;
+        sp.position.set(Math.cos(a) * 0.5, 0.12 + Math.sin(a * 3) * 0.1, Math.sin(a) * 0.78);
+        sp.userData.ph = a;
+        idolSpark.add(sp);
+      }
+      idolSpark.scale.set(1 / 0.86, 1 / 0.88, 1 / 1.48);
+      g.add(idolSpark);
+      g.traverse((o) => { if (o.isMesh && o !== dress) o.castShadow = false; });
+      wearMeshes.idol = g;
+      torso.add(g);
+    }
     Object.values(wearMeshes).forEach((m) => (m.visible = false));
 
     const cat = {
@@ -589,6 +690,15 @@
 
     cat.animate = function (t, dt, pose, o = {}) {
       animateCat(cat, t, dt, pose, o);
+      // アイドル衣装のきらきら
+      if (idolSpark && wearMeshes.idol.visible) {
+        idolSpark.rotation.y = t * 0.9;
+        idolSpark.children.forEach((sp) => {
+          const k = 0.6 + 0.6 * Math.abs(Math.sin(t * 3 + sp.userData.ph * 2));
+          sp.scale.setScalar(k);
+          sp.rotation.y = t * 2;
+        });
+      }
     };
     return cat;
   };

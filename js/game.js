@@ -33,6 +33,9 @@
       sickUntil: null,
       phase: 'train',
       sickCount: 0,
+      jobCount: 0, // バイトをした回数（ごほうびに使う）
+      manager: false, // 店長になった
+      goods: false, // グッズが売られている
       history: [],
     };
     const bonus = b.PATTERN_BONUS[pattern] || {};
@@ -119,6 +122,10 @@
         if (act === 'job') out.money += bonus * (a.streakMoney || 15);
         out.streak = n;
         out.streakBonus = bonus;
+      }
+      if (act === 'job' && s.manager && b.JOB_PERKS) {
+        out.money *= b.JOB_PERKS.managerMult || 1;
+        if (b.JOB_PERKS.managerHp != null) out.hp = b.JOB_PERKS.managerHp; // 店長は大変
       }
     }
     return out;
@@ -248,6 +255,9 @@
     if (act === 'climb' && rng() < 0.1) { s.hp -= 2; notes.push('足をすべらせて、ちょっと痛かった…'); }
     if (act === 'job' && rng() < (b.ACTIONS.job.tipChance || 0.15)) { s.money += b.ACTIONS.job.tip || 20; s.bond = clamp(s.bond + 2, 0, 100); notes.push('常連さんからチップをもらった！'); }
 
+    // バイトを続けたごほうび
+    const perks = act === 'job' ? jobPerks(s) : [];
+
     let sick = null;
     const mid = snapshot(s); // 行動そのものの結果（時間を進める前）
     mid.hp = Math.max(0, mid.hp);
@@ -266,7 +276,7 @@
     const stop = shopTrip || !!brawl;
     s.pending = { act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null };
     const event = shopTrip ? rollEvent(s, rng) : null;
-    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
+    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
     if (stop && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
     if (brawl) res.brawlResult = resolveBrawl(s, rng() < b.BRAWL.autoWinRate);
     const fin = finishAction(s, rng, !shopTrip);
@@ -369,7 +379,26 @@
     s.clean = clamp(s.clean - loss, 0, maxOf('clean'));
     const pocket = Math.floor(s.bond * b.MORNING.pocketPerBond);
     s.money += pocket;
-    return { type: 'morning', day: s.day, cleanLoss: loss, pocket };
+    const goods = s.goods ? (b.JOB_PERKS && b.JOB_PERKS.goodsDaily) || 0 : 0;
+    s.money += goods;
+    return { type: 'morning', day: s.day, cleanLoss: loss, pocket, goods };
+  }
+
+  // バイトの回数を数えて、ちょうど届いたごほうびを返す（'idol' / 'manager' / 'goods'）
+  function jobPerks(s) {
+    const jp = B().JOB_PERKS;
+    s.jobCount = (s.jobCount || 0) + 1;
+    const got = [];
+    if (!jp) return got;
+    if (s.jobCount >= jp.idolAt && !s.gear.idol) {
+      s.gear.idol = true;
+      const cur = s.wear.body && B().ITEMS[s.wear.body];
+      if (!cur || cur.cute <= B().ITEMS.idol.cute) s.wear.body = 'idol'; // 今の服よりかわいくなければすぐ着る
+      got.push('idol');
+    }
+    if (s.jobCount >= jp.managerAt && !s.manager) { s.manager = true; got.push('manager'); }
+    if (s.jobCount >= jp.goodsAt && !s.goods) { s.goods = true; got.push('goods'); }
+    return got;
   }
 
   function snapshot(s) {
@@ -388,7 +417,7 @@
   function buy(s, id, where = 'shop') {
     if (where === 'pharmacy') return buyPharmacy(s, id);
     const it = B().ITEMS[id];
-    if (!it) return { ok: false, why: '?' };
+    if (!it || it.noShop) return { ok: false, why: '?' };
     if (it.kind !== 'use' && s.gear[id]) return { ok: false, why: 'もう持っている' };
     const price = priceOf(id, where);
     if (s.money < price) return { ok: false, why: 'お金が足りない' };

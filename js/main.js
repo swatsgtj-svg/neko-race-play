@@ -491,7 +491,7 @@
     $('stats').innerHTML = rows.map(([k, v, mx]) => `<div class="stat"><span class="n">${G.STAT_LABEL[k]}</span><span class="val">${Math.floor(v)}</span><span class="mini"><i style="width:${(v / mx) * 100}%;background:${STAT_COLOR[k]}"></i></span></div>`).join('');
     $('actions').innerHTML = B.ACTION_ORDER.map((a) => {
       const c = G.canDo(s, a);
-      const name = a === 'sleep' && slot.sleepOnly ? 'おやすみ' : B.ACTIONS[a].name.replace('猫カフェでバイト', 'バイト');
+      const name = a === 'sleep' && slot.sleepOnly ? 'おやすみ' : B.ACTIONS[a].name.replace('猫カフェでバイト', state.manager ? 'バイト（店長）' : 'バイト');
       // どの行動で何が伸びるかは見せない（ボタンには名前だけ）
       return `<button class="act ${KIND[a]}" data-a="${a}" ${c.ok ? '' : 'disabled'}><b>${name}</b>${c.ok ? '' : `<span>${c.why}</span>`}</button>`;
     }).join('');
@@ -576,6 +576,7 @@
     const fl = place ? WALK_FLAVOR[place.id] : ACT_FLAVOR[act];
     const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : '';
     await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
+    if (r.perks && r.perks.length) await perkModals(r.perks);
 
     // お店に寄るときは、その時間帯の出来事（お金を拾う など）を先に見せてからお店へ
     const showEvent = async (ev) => {
@@ -606,7 +607,7 @@
     for (const ev of fin.events) {
       if (ev.type === 'morning') {
         renderTrain();
-        await modal(`${G.dayLabel({ day: ev.day })}の朝`, `<p>おはよう！今日もがんばろう。</p>${ev.pocket ? `<p>飼い主さんからおこづかい <b>${ev.pocket}円</b></p>` : ''}${ev.day === B.DAYS ? '<p><b>明日はいよいよレース本番！</b></p>' : ''}`);
+        await modal(`${G.dayLabel({ day: ev.day })}の朝`, `<p>おはよう！今日もがんばろう。</p>${ev.pocket ? `<p>飼い主さんからおこづかい <b>${ev.pocket}円</b></p>` : ''}${ev.goods ? `<p>グッズの売り上げ <b>${ev.goods}円</b></p>` : ''}${ev.day === B.DAYS ? '<p><b>明日はいよいよレース本番！</b></p>' : ''}`);
       }
     }
     if (fin.injured) {
@@ -622,6 +623,25 @@
     if (state.day !== dayBefore) chime();
   }
   let climbAnim = null;
+
+  // バイトを続けたごほうび（アイドル衣装・店長・グッズ販売）
+  async function perkModals(perks) {
+    const jp = B.JOB_PERKS || {};
+    for (const k of perks) {
+      renderTrain();
+      cat.setGear(state.gear, state.wear);
+      chime([523.25, 659.25, 783.99, 1046.5]);
+      if (k === 'idol') {
+        pose = 'stand';
+        const on = state.wear.body === 'idol';
+        await modal('アイドル衣装をもらった！', `<p>いつも来てくれるお客さんから「ファンです！これ着てください！」と、きらっきらの<b>アイドル衣装</b>をプレゼントされた！</p><p>${on ? 'さっそく着てみた。とっても派手でかわいい！' : '持ち物から着がえられます。'}</p><p class="small muted">お店では売っていない、特別な衣装です。</p>`, [{ label: 'ありがとう！', primary: true }]);
+      } else if (k === 'manager') {
+        await modal('店長に昇格！', `<p>猫カフェのオーナーから「きみに店長をまかせたい！」とお願いされた。</p><p><b>店長に昇格！</b> これからはバイト代が<b>${jp.managerMult || 4}倍</b>になる。そのぶん、おしごとはかなり疲れるようになる。</p>`, [{ label: 'がんばる！', primary: true }]);
+      } else if (k === 'goods') {
+        await modal('グッズ販売スタート！', `<p>人気が出すぎて、自分のグッズ（キーホルダーやぬいぐるみ）が売られることになった！</p><p>これから<b>毎朝 ${jp.goodsDaily || 500}円</b>のグッズ収入が入る。</p>`, [{ label: 'すごい！', primary: true }]);
+      }
+    }
+  }
 
   // ---------------------------------------------------------------- ケンカ（猫パンチをよける）
   const FOE_PATTERNS = ['chatora', 'saba', 'hachi', 'mike'];
@@ -761,7 +781,7 @@
           const old = recycle ? `<s class="old">${it.price}円</s>` : '';
           return `<div class="item"><b>${it.name}${tag}</b><span class="d">${d}</span><button class="btn ${can ? 'primary' : ''}" data-buy="${id}" ${can ? '' : 'disabled'}>${old}${price}円</button></div>`;
         };
-        const group = (title, kind) => `<h4 class="shop-h">${title}</h4><div class="items">${B.ITEM_ORDER.filter((id) => B.ITEMS[id].kind === kind).map(row).join('')}</div>`;
+        const group = (title, kind) => `<h4 class="shop-h">${title}</h4><div class="items">${B.ITEM_ORDER.filter((id) => B.ITEMS[id].kind === kind && !B.ITEMS[id].noShop).map(row).join('')}</div>`;
         $('m-body').innerHTML = `<p class="small muted">${recycle ? 'ぜんぶ<b>半額</b>！ ' : ''}所持金 <b>${state.money}円</b>。服は買うとすぐ身につけます（持ち物から着がえられます）。</p>`
           + group('トレーニング道具（ずっと効く・レースでも役立つ）', 'gear') + group('おしゃれ（身につけると可愛くなる）', 'wear') + group('消耗品', 'use');
       };

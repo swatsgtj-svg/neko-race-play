@@ -78,11 +78,17 @@
       tshirt: { name: 'しましまシャツ', kind: 'wear', slot: 'body', cute: 3, price: 100 },
       sweater: { name: 'ふわふわセーター', kind: 'wear', slot: 'body', cute: 5, price: 200 },
       cape: { name: 'きらきらケープ', kind: 'wear', slot: 'body', cute: 8, price: 380 },
+      // バイトを続けるとお客さんからもらえる（お店では売っていない）
+      idol: { name: 'アイドル衣装', kind: 'wear', slot: 'body', cute: 3, price: 0, noShop: true },
       protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: 'このあと3回の散歩・登る・格闘の効き目が2倍' },
       drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）' },
       karikari: { name: '高級カリカリ', kind: 'use', price: 100, desc: '次の「食べる」で元気満タン、体もじょうぶに' },
     },
-    ITEM_ORDER: ['wristband', 'shoes', 'jersey', 'roller', 'ribbon', 'knit', 'crown', 'bell', 'bowtie', 'pearl', 'tshirt', 'sweater', 'cape', 'protein', 'drink', 'karikari'],
+    ITEM_ORDER: ['wristband', 'shoes', 'jersey', 'roller', 'ribbon', 'knit', 'crown', 'bell', 'bowtie', 'pearl', 'tshirt', 'sweater', 'cape', 'idol', 'protein', 'drink', 'karikari'],
+
+    // バイトを続けたごほうび（バイトをした回数で）
+    // idolAt 回: お客さんからアイドル衣装 / managerAt 回: 店長に昇格（バイト代が managerMult 倍、体力の減りは managerHp）/ goodsAt 回: グッズ販売（毎朝 goodsDaily 円）
+    JOB_PERKS: { idolAt: 4, managerAt: 6, managerMult: 4, managerHp: -8, goodsAt: 8, goodsDaily: 500 },
     WEAR_SLOTS: { head: '頭', neck: '首', body: '体' },
     PROTEIN_USES: 3, // 筋肉サプリが効く回数
 
