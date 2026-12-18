@@ -78,8 +78,8 @@ input { font: inherit; font-size: 17px; font-weight: 700; padding: 10px 12px; bo
 .subrow { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .subrow #streak { text-align: center; flex: 1; background: var(--paper); border-radius: 999px; padding: 4px 8px; }
 .subrow #streak:empty { visibility: hidden; }
-.actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.act { font: inherit; border: 0; border-radius: 14px; padding: 8px 4px 7px; min-height: 58px; cursor: pointer; color: #fff; display: grid; align-content: center; gap: 1px; text-align: center; box-shadow: 0 3px 0 rgba(0,0,0,0.18); }
+.actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } /* 9つの行動（美容室を足して3×3） */
+.act { font: inherit; border: 0; border-radius: 14px; padding: 8px 4px 7px; min-height: 50px; cursor: pointer; color: #fff; display: grid; align-content: center; gap: 1px; text-align: center; box-shadow: 0 3px 0 rgba(0,0,0,0.18); }
 .act:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0,0,0,0.18); }
 .act b { font-size: 14px; line-height: 1.15; }
 .act span { font-size: 11px; opacity: 0.95; line-height: 1.2; }

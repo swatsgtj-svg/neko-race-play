@@ -642,7 +642,10 @@
 
     // 強さに合わせてムキムキにする（0〜30）
     cat.setBuild = function (power) {
-      const k = Math.max(0, Math.min(1, power / ((NR.BAL && NR.BAL.STAT_MAX) || 40)));
+      // 強さ40（STAT_MAX）でいちばんの体つき。それより強いと、ゆっくりさらにたくましくなる（最大で1.5倍ぶん）
+      const ref = (NR.BAL && NR.BAL.STAT_MAX) || 40;
+      const raw = Math.max(0, power / ref);
+      const k = raw <= 1 ? raw : 1 + 0.5 * (1 - Math.exp(-(raw - 1)));
       cat.build = k;
       torso.scale.x = 0.86 * (1 + k * 0.22);
       chest.scale.x = 0.95 * (1 + k * 0.35);
@@ -675,6 +678,7 @@
         const p = headGroup.worldToLocal(hit.point.clone());
         return p.y < -0.06 && p.z > 0.08 ? 'chin' : 'head';
       }
+      if (has(tail3)) return 'tailTip';
       if (has(tailBase)) return 'tail';
       for (const k in cat.legs) if (has(cat.legs[k].hip)) return 'paw';
       if (has(chest)) {

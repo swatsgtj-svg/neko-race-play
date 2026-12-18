@@ -90,9 +90,36 @@
   let actx = null;
   function ctx() {
     if (!sound) return null;
-    if (!actx) { const A = window.AudioContext || window.webkitAudioContext; if (A) actx = new A(); }
+    if (!actx) { const A = window.AudioContext || window.webkitAudioContext; if (A) { actx = new A(); loadClips(actx); } }
     if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
     return actx;
+  }
+  // 録音した猫の声（sound フォルダ）。読みこめないときは、作った声（SFX）で代わりに鳴らす
+  const CLIPS = { normal: 'sound/cat-normal.mp3', happy: 'sound/cat-happy.mp3', sweet: 'sound/cat-sweet.mp3', hiss: 'sound/cat-hiss.mp3', dog: 'sound/dog.mp3' };
+  const clipBuf = {};
+  let clipsLoading = false, clipNow = null;
+  function loadClips(c) {
+    if (clipsLoading || !window.fetch || !c.decodeAudioData) return;
+    clipsLoading = true;
+    for (const k in CLIPS) {
+      fetch(CLIPS[k])
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('load'))))
+        .then((ab) => new Promise((res, rej) => c.decodeAudioData(ab, res, rej)))
+        .then((b) => { clipBuf[k] = b; })
+        .catch(() => {});
+    }
+  }
+  function clip(k, vol = 0.8, fallback) {
+    const c = ctx(); if (!c) return;
+    const b = clipBuf[k];
+    if (!b) { if (fallback) fallback(); return; }
+    if (clipNow) { try { clipNow.stop(); } catch (_) {} } // 前の声と重ならないように
+    const src = c.createBufferSource(), g = c.createGain();
+    src.buffer = b; g.gain.value = vol;
+    src.connect(g); g.connect(c.destination);
+    src.start();
+    clipNow = src;
+    src.onended = () => { if (clipNow === src) clipNow = null; };
   }
   // 猫の声（録音ではなく、その場で合成するオリジナルの音）
   // 声の高さ f0 を「上がって下がる」ように動かし、口の形（フォルマント）を「イ→ア→オ」と動かすと「ニャーオ」に聞こえる。
@@ -244,8 +271,8 @@
       o.connect(g); g.connect(c.destination); o.start(now); o.stop(now + 0.07);
     },
   };
-  // 前のコードとの互換: meow(true) はやさしい声
-  function meow(soft) { (soft ? SFX.soft : SFX.meow)(); }
+  // meow(true) はやさしい（甘えた）声、meow() はふつうの声。録音した声があればそちらを使う
+  function meow(soft) { if (soft) clip('sweet', 0.7, SFX.soft); else clip('normal', 0.8, SFX.meow); }
   function chime(notes = [523.25, 659.25, 783.99]) {
     const c = ctx(); if (!c) return;
     const now = c.currentTime;
@@ -378,7 +405,7 @@
     ctx();
     const name = $('name').value.trim() || 'ねこ';
     state = G.newGame(name, titlePattern);
-    setLast(state.name, state.pattern);
+    setLast(state.name, state.basePattern || state.pattern);
     save();
     startTrain();
     await modal(`${state.name}の7日間がはじまる`,
@@ -397,8 +424,8 @@
     ctx();
     state = load();
     if (!state) return goTitle();
-    titlePattern = state.pattern;
-    setLast(state.name, state.pattern);
+    titlePattern = state.basePattern || state.pattern;
+    setLast(state.name, state.basePattern || state.pattern);
     if (state.phase === 'train') startTrain();
     else raceIntro();
   };
@@ -421,8 +448,8 @@
       if (!r.ok) { $('code-err').textContent = r.why; $('code-err').hidden = false; return; }
       $('modal').hidden = true;
       state = r.state;
-      titlePattern = state.pattern;
-      setLast(state.name, state.pattern);
+      titlePattern = state.basePattern || state.pattern;
+      setLast(state.name, state.basePattern || state.pattern);
       save();
       chime();
       if (state.phase === 'train') startTrain();
@@ -474,7 +501,7 @@
     renderTrain();
   }
 
-  const KIND = { sleep: 'rest', eat: 'rest', walk: 'train', climb: 'train', fight: 'train', clean: 'life', shop: 'life', job: 'life' };
+  const KIND = { sleep: 'rest', eat: 'rest', walk: 'train', climb: 'train', fight: 'train', clean: 'life', shop: 'life', job: 'life', salon: 'life' };
   const STAT_COLOR = { hpMax: '#47b36b', speed: '#2f8fd6', power: '#d9534f', cute: '#e86aa6', clean: '#3fb3b0', bond: '#e8772e' };
 
   function renderTrain() {
@@ -488,7 +515,10 @@
     $('hp-bar').style.background = s.hp < s.hpMax * 0.25 ? '#d9534f' : s.hp < s.hpMax * 0.5 ? '#e0a400' : '';
     $('hp-val').textContent = `${Math.floor(s.hp)} / ${Math.floor(s.hpMax)}`;
     // 体力MAX・速さ・強さ・可愛さは上限なし。バーは STAT_MAX（目安）でいっぱいになり、数字はそのまま伸びる
-    const rows = [['hpMax', s.hpMax, B.STAT_MAX], ['speed', s.speed, B.STAT_MAX], ['power', s.power, B.STAT_MAX], ['cute', G.cuteOf(s), B.STAT_MAX], ['clean', s.clean, B.CLEAN_MAX || B.STAT_MAX], ['bond', s.bond, 100]];
+    // バーの長さの基準: ふだんは STAT_MAX（40）。どれかがそれを越えたら20きざみで広げて、上がった分がバーにも見えるようにする
+    const top = Math.max(s.hpMax, s.speed, s.power, G.cuteOf(s));
+    const mx4 = top <= B.STAT_MAX ? B.STAT_MAX : Math.ceil(top / 20) * 20;
+    const rows = [['hpMax', s.hpMax, mx4], ['speed', s.speed, mx4], ['power', s.power, mx4], ['cute', G.cuteOf(s), mx4], ['clean', s.clean, B.CLEAN_MAX || B.STAT_MAX], ['bond', s.bond, 100]];
     $('stats').innerHTML = rows.map(([k, v, mx]) => `<div class="stat"><span class="n">${G.STAT_LABEL[k]}</span><span class="val">${Math.floor(v)}</span><span class="mini"><i style="width:${Math.min(100, (v / mx) * 100)}%;background:${STAT_COLOR[k]}"></i></span></div>`).join('');
     $('actions').innerHTML = B.ACTION_ORDER.map((a) => {
       const c = G.canDo(s, a);
@@ -514,8 +544,8 @@
     if (b && !b.disabled) doAct(b.dataset.a);
   });
 
-  const ACT_POSE = { sleep: 'sleep', eat: 'eat', walk: 'walk', clean: 'clean', climb: 'climb', shop: 'shop', fight: 'fight', job: 'bow' };
-  const ACT_POP = { sleep: 'Zzz', eat: 'もぐもぐ', walk: 'てくてく', clean: 'ふきふき', climb: 'よいしょ！', shop: 'るんるん', fight: 'えいっ！', job: 'いらっしゃいませ' };
+  const ACT_POSE = { sleep: 'sleep', eat: 'eat', walk: 'walk', clean: 'clean', climb: 'climb', shop: 'shop', fight: 'fight', job: 'bow', salon: 'shop' };
+  const ACT_POP = { sleep: 'Zzz', eat: 'もぐもぐ', walk: 'てくてく', clean: 'ふきふき', climb: 'よいしょ！', shop: 'るんるん', fight: 'えいっ！', job: 'いらっしゃいませ', salon: 'ちょきちょき' };
   const ACT_FLAVOR = {
     sleep: ['ふかふかの寝床でたっぷり休んだ。', 'すやすや…体が軽くなった気がする。'],
     eat: ['お皿をぴかぴかにした。おなかいっぱい！', '飼い主さんのごはんはやっぱりおいしい。'],
@@ -525,8 +555,9 @@
     shop: ['商店街へお出かけ。何を買おうかな？', 'ショーウィンドウをのぞきながら歩いた。'],
     fight: ['サンドバッグ相手にねこパンチを連打！', 'しっぽをふって気合いを入れ、特訓した。'],
     job: ['猫カフェでお客さんをおもてなしした。', '看板猫としてがんばった。'],
+    salon: ['美容室でシャンプーとブラッシングをしてもらった。毛並みがつやつや！', '美容師さんに毛先をととのえてもらった。鏡の中の自分がちょっと誇らしい。'],
   };
-  const ACT_DONE = { sleep: 'ぐっすり寝た', eat: 'ごはんを食べた', walk: '散歩した', clean: 'きれいに掃除した', climb: 'タワーを登った', shop: 'ショッピングに出かけた', fight: '格闘のトレーニングをした', job: '猫カフェでバイトした' };
+  const ACT_DONE = { sleep: 'ぐっすり寝た', eat: 'ごはんを食べた', walk: '散歩した', clean: 'きれいに掃除した', climb: 'タワーを登った', shop: 'ショッピングに出かけた', fight: '格闘のトレーニングをした', job: '猫カフェでバイトした', salon: '美容室に行った' };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // 散歩の行き先ごとの演出
   const WALK_POP = { river: 'ぱしゃぱしゃ', park: 'るんるん', mountain: 'えっさほいさ', recycle: 'おや？', pharmacy: 'ここは…？' };
@@ -563,7 +594,7 @@
     climbAnim = act === 'climb' ? { t0, dur } : null;
     // 上がった数値は見せず、ひとことだけ出す
     setTimeout(() => popAtCat(place ? WALK_POP[place.id] : ACT_POP[act]), 500);
-    if (place && place.shop) setTimeout(() => { pose = 'shop'; SFX.mew(); }, 1700);
+    if (place && place.shop) setTimeout(() => { pose = 'shop'; clip('normal', 0.6, SFX.mew); }, 1700);
     await wait(dur);
     climbAnim = null;
     cat.root.position.set(0, 0, 0);
@@ -576,14 +607,21 @@
     const notes = r.notes.length ? `<ul class="notes">${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
     const label = r.nightmare ? '悪夢を見た…' : act === 'sleep' && slotBefore.sleepOnly ? 'おやすみなさい' : place ? `${ACT_DONE[act]}（${place.name}）` : ACT_DONE[act];
     const fl = place ? WALK_FLAVOR[place.id] : ACT_FLAVOR[act];
-    const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : '';
+    const extra = act === 'job' ? `<p>お給料 <b>${r.mid.money - r.before.money}円</b></p>` : act === 'salon' ? `<p>お代 <b>${B.ACTIONS.salon.price}円</b></p>` : '';
     await modal(label, `<p>${fl[Math.floor(Math.random() * fl.length)]}</p>${extra}${notes}`, [{ label: 'OK', primary: true }]);
+    if (r.recolor) {
+      setCat(state.pattern);
+      idlePose();
+      chime([523.25, 783.99, 659.25]);
+      const nm = (k) => (NR.PATTERNS[k] ? NR.PATTERNS[k].name : k);
+      await modal('毛の色が変わっちゃった！', `<p>美容師さんが「ちょっと冒険してみましょう！」と、気まぐれで毛を染めてしまった…！</p><p><b>${esc(nm(r.recolor.from))}</b>だった毛の色が、<b>${esc(nm(r.recolor.to))}</b>になった。</p><p class="small muted">見た目が変わっただけで、得意なことはそのまま。</p>`, [{ label: 'えっ…でもかわいい', primary: true }]);
+    }
     if (r.perks && r.perks.length) await perkModals(r.perks);
     if (r.love) {
       renderTrain();
       chime([659.25, 830.61, 987.77, 1318.5]);
       pose = 'stand';
-      await modal('イケメン猫に出会った…！', `<p>${act === 'shop' ? 'お店に向かう道で' : '散歩の途中で'}、つやつやの毛並みのイケメン猫とばったり目が合った。</p><p>…胸がどきどきして止まらない。<b>恋に落ちてしまった！</b></p><p>しばらくはイケメン猫のことで頭がいっぱいで、散歩のことしか考えられない…夜もなかなか眠れなそう。</p>`, [{ label: 'どきどき…', primary: true }]);
+      await modal('イケメン猫に出会った…！', `<p>${act === 'shop' ? 'お店に向かう道で' : act === 'salon' ? '美容室に向かう道で' : '散歩の途中で'}、つやつやの毛並みのイケメン猫とばったり目が合った。</p><p>…胸がどきどきして止まらない。<b>恋に落ちてしまった！</b></p><p>しばらくはイケメン猫のことで頭がいっぱいで、散歩のことしか考えられない…夜もなかなか眠れなそう。</p>`, [{ label: 'どきどき…', primary: true }]);
     }
 
     // お店に寄るときは、その時間帯の出来事（お金を拾う など）を先に見せてからお店へ
@@ -683,7 +721,7 @@
       SFX.trill();
       await modal('ケンカに勝った！', `<p>${esc(foeName)}は「おぼえてろよ〜」と逃げていった。ちょっと強くなった気がする！</p>${G_BRAWL_MONEY() ? `<p>ごほうびに <b>${G_BRAWL_MONEY()}円</b> もらった！</p>` : ''}`, [{ label: 'やった！', primary: true }]);
     } else {
-      SFX.hiss(0.5);
+      clip('hiss', 0.8, () => SFX.hiss(0.5));
       await modal('ケンカに負けた…', `<p>${esc(foeName)}のパンチをよけきれなかった…。</p>`, [{ label: 'くやしい', primary: true }]);
     }
     const fin = G.finishAction(state);
@@ -918,13 +956,14 @@
 
   // 猫をなでる。なでる場所で反応がかわる（好きな場所はなつき度が少し上がる）
   const PET = {
-    head: { like: true, react: 'head', words: ['ゴロゴロ…', 'もっとなでて', 'すりすり'], sound: () => { SFX.purr(); SFX.soft(); } },
+    head: { like: true, react: 'head', words: ['ゴロゴロ…', 'もっとなでて', 'すりすり'], sound: () => { SFX.purr(); clip('sweet', 0.7, SFX.soft); } },
     chin: { like: true, react: 'chin', words: ['うっとり…', 'ゴロゴロゴロ…', 'そこそこ〜'], sound: () => SFX.purr(1.8) },
-    back: { like: true, react: 'back', words: ['ぐい〜ん', 'ニャ〜ン♪', 'のび〜'], sound: () => SFX.trill() },
-    ears: { like: false, react: 'ears', words: ['ぴくぴくっ', 'ミャッ？', 'くすぐったい'], sound: () => SFX.mew() },
-    paw: { like: false, react: 'paw', words: ['ぷにぷに', 'ミャ？', 'なあに？'], sound: () => SFX.mew() },
-    belly: { like: false, react: 'belly', words: ['シャーッ！', 'お腹はダメ！', 'ねこパンチ！'], sound: () => SFX.hiss(0.55) },
-    tail: { like: false, react: 'tail', words: ['フーッ！', 'しっぽはやめて！', 'イヤッ！'], sound: () => { SFX.hiss(0.8); SFX.growl(); } },
+    back: { like: true, react: 'back', words: ['ぐい〜ん', 'ニャ〜ン♪', 'のび〜'], sound: () => clip('happy', 0.7, SFX.trill) },
+    ears: { like: false, react: 'ears', words: ['ぴくぴくっ', 'ミャッ？', 'くすぐったい'], sound: () => clip('normal', 0.7, SFX.mew) },
+    paw: { like: false, react: 'paw', words: ['ぷにぷに', 'ミャ？', 'なあに？'], sound: () => clip('normal', 0.7, SFX.mew) },
+    belly: { like: false, react: 'belly', words: ['シャーッ！', 'お腹はダメ！', 'ねこパンチ！'], sound: () => clip('hiss', 0.8, () => SFX.hiss(0.55)) },
+    tail: { like: false, react: 'tail', words: ['フーッ！', 'しっぽはやめて！', 'イヤッ！'], sound: () => { clip('hiss', 0.85, () => SFX.hiss(0.8)); SFX.growl(); } },
+    tailTip: { like: false, react: 'tail', words: ['ワン！？', 'ワンワン！', '…ワン？'], sound: () => clip('dog', 0.85, SFX.mew) },
   };
   let petLog = [];
   world.setTap((x, y) => {
@@ -1282,6 +1321,7 @@
     let sent = false;
     const btns = [{ label: 'もう一度走る', value: 'again' }, { label: '新しく育てる', primary: true, value: 'new' }];
     if (S.onlineReady()) btns.unshift({ label: 'ランキングに送る', keep: true, onClick: () => sendScore(rec, () => sent, (v) => (sent = v)) });
+    if (place <= 3) clip('happy', 0.8); // 表彰台ではうれしい声
     const res = await modal(head,
       `<div class="big-result">${sim.t.toFixed(2)}秒</div>${race.usedAuto ? '<p class="small muted"><span class="tag auto">AUTO</span> を使ったレース</p>' : ''}${scoreLine}<p class="small muted">${newBest ? 'じぶん新記録！' : `じぶんの最高記録 ${best.toFixed(2)}秒`}</p>${table}${sendBox}`,
       btns);

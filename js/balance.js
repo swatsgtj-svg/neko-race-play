@@ -60,8 +60,12 @@
       shop: { name: 'ショッピング', desc: 'お買い物', hp: -2 }, // お店が開く。能力は上がらない
       fight: { name: '格闘', desc: '強さ大', hp: -8, gain: { power: 3, clean: -1 } },
       job: { name: '猫カフェでバイト', desc: 'お金', hp: -4, gain: { clean: -2 }, moneyBase: 60, moneyPerCute: 3, streakMoney: 15, tipChance: 0.15, tip: 40 },
+      // 美容室（12/18 ユーザー企画）: price 円で可愛さ +cute（伸びにくさに関係なくそのまま上がる）。
+      // 夜ふかし・深夜は閉まっている。recolorChance で美容師の気まぐれにより毛の色（柄）が変わる
+      // （見た目だけ。はじめの柄の得意はそのまま）。外に出る行動なので恋の出会いもある
+      salon: { name: '美容室', desc: 'おしゃれ', hp: -1, price: 250, cute: 2, recolorChance: 0.15 },
     },
-    ACTION_ORDER: ['sleep', 'eat', 'walk', 'clean', 'climb', 'shop', 'fight', 'job'],
+    ACTION_ORDER: ['sleep', 'eat', 'walk', 'clean', 'climb', 'shop', 'fight', 'job', 'salon'],
 
     // お店のアイテム（ショッピングをした時だけ買える）
     // kind: 'gear' は一度買えばずっと効く道具。'wear' は身につけると可愛さが上がる服・アクセサリー
@@ -83,7 +87,7 @@
       sweater: { name: 'ふわふわセーター', kind: 'wear', slot: 'body', cute: 5, price: 200 },
       cape: { name: 'きらきらケープ', kind: 'wear', slot: 'body', cute: 8, price: 380 },
       // バイトを続けるとお客さんからもらえる（お店では売っていない）
-      idol: { name: 'アイドル衣装', kind: 'wear', slot: 'body', cute: 3, price: 0, noShop: true },
+      idol: { name: 'アイドル衣装', kind: 'wear', slot: 'body', cute: 5, price: 0, noShop: true },
       protein: { name: '筋肉サプリ', kind: 'use', price: 120, desc: 'このあと3回の散歩・登る・格闘の効き目が2倍', limit: 3 },
       drink: { name: 'またたびドリンク', kind: 'use', price: 80, desc: 'すぐに元気が出る（行動を使わない）', limit: 3 }, // limit: 1回のゲームで買える数（売り切れたら補充なし。消耗品はぜんぶ3個まで）
       karikari: { name: '高級カリカリ', kind: 'use', price: 100, desc: '次の「食べる」で元気満タン、体もじょうぶに', limit: 3 },
@@ -93,10 +97,10 @@
     // バイトを続けたごほうび（バイトをした回数で）
     // idolAt 回: お客さんからアイドル衣装 / managerAt 回: 店長に昇格（バイト代が managerMult 倍、体力の減りは managerHp）/ goodsAt 回: グッズ販売（毎朝 goodsDaily 円）
     // イケメン猫に恋をする（隠れ要素。説明は書かず、起きたときのお知らせだけ）
-    // 可愛さ（服こみ）が minCute 以上で外に出る（acts）と chance で出会い、恋に落ちる。1回のゲームで maxTimes 回まで。
+    // 可愛さ（服こみ）が minCute 以上で外に出る（acts: 散歩・ショッピング・美容室）と chance で出会い、恋に落ちる。1回のゲームで maxTimes 回まで。
     // 恋をしている hours 時間は「散歩」しか選べない（深夜と、体力が足りなくて夜ふかしできないときは寝られる）
     // 恋をしている間は眠れず、寝ても体力の回復がいつもの sleepMult 倍
-    LOVE: { minCute: 20, acts: ['walk', 'shop'], chance: 0.1, maxTimes: 1, hours: 36, sleepMult: 0.5 },
+    LOVE: { minCute: 20, acts: ['walk', 'shop', 'salon'], chance: 0.1, maxTimes: 1, hours: 36, sleepMult: 0.5 },
     // claimChance: 店長のときバイトでクレーマーに当たる確率。当たると心がつかれて claimHours 時間休む
     JOB_PERKS: { idolAt: 4, managerAt: 6, managerMult: 4, managerHp: -8, goodsAt: 8, goodsDaily: 500, claimChance: 0.15, claimHours: 12 },
     WEAR_SLOTS: { head: '頭', neck: '首', body: '体' },
@@ -203,6 +207,15 @@
       runPerSpeed: 0.10,
       staminaBase: 15, // レースのスタミナ = staminaBase + 体力MAX × staminaPerHpMax
       staminaPerHpMax: 2.0,
+      // 能力は上がった分だけレースに効く（どこにも頭打ちなし。12/18 ユーザー指示）
+      // 体力MAX: スタミナに加えて、走る・登る・岩おしの速さが 1につき hpMaxSpeedPer 上がる
+      // （スタミナが足りてずっとダッシュできるようになると、スタミナだけでは体力MAXが効かなくなるため）
+      hpMaxSpeedFrom: 0,
+      hpMaxSpeedPer: 0.002,
+      // 人間に運ばれる時間（秒）。人間エリアを全部運んでもらえる可愛さ（約51）を越えた分だけ短くなる:
+      // carryDur ÷ (1 + carryFastPer × 越えた分)（0にはならないが、可愛いほどどこまでも短くなる）
+      carryDur: 1.4,
+      carryFastPer: 0.03,
       staminaDrain: 1.0, // 1秒あたりの消費（走る・登る）
       dashMult: 1.35, // ダッシュ中の速さ倍率（走る・登る・岩おし）
       tapDash: 0.3, // 左右交互に1回タップするとダッシュが続く秒数

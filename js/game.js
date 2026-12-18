@@ -84,6 +84,11 @@
       const walkOk = !slot.sleepOnly && !(slot.night && s.hp < B().NIGHT_MIN_HP);
       if (!(act === 'sleep' && !walkOk)) return { ok: false, why: '恋わずらい中' };
     }
+    if (act === 'salon') {
+      const a = B().ACTIONS.salon;
+      if (slot.night) return { ok: false, why: '夜は閉まっている' };
+      if (s.money < a.price) return { ok: false, why: `${a.price}円かかる` };
+    }
     return { ok: true, why: '' };
   }
 
@@ -117,6 +122,7 @@
         if (act === 'walk' && it.walkHp) out.hp += it.walkHp;
       }
       if (act === 'job') out.money = a.moneyBase + Math.floor(cuteOf(s)) * a.moneyPerCute;
+      if (act === 'salon') out.money = -a.price;
       if (s.buff.protein > 0 && ['walk', 'climb', 'fight'].includes(act)) {
         for (const k of ['hpMax', 'speed', 'power']) if (out.gain[k] > 0) out.gain[k] *= 2;
       }
@@ -260,6 +266,22 @@
       grown[k] = nv - s[k];
       s[k] = nv;
     }
+    // 美容室: 可愛さは伸びにくさに関係なくそのまま上がる。たまに美容師の気まぐれで毛の色が変わる
+    let recolor = null;
+    if (act === 'salon') {
+      const a = b.ACTIONS.salon;
+      const nv = clamp(s.cute + a.cute, 0, maxOf('cute'));
+      grown.cute = nv - s.cute;
+      s.cute = nv;
+      if (rng() < (a.recolorChance || 0)) {
+        const others = Object.keys(b.PATTERN_BONUS).filter((k) => k !== s.pattern);
+        if (others.length) {
+          if (!s.basePattern) s.basePattern = s.pattern; // はじめに選んだ柄（次のゲームの初期値に使う）
+          recolor = { from: s.pattern, to: others[Math.floor(rng() * others.length)] };
+          s.pattern = recolor.to;
+        }
+      }
+    }
     s.hp = clamp(s.hp + p.hp, -99, s.hpMax);
     s.money += p.money;
     s.bond = clamp(s.bond + p.bond, 0, 100);
@@ -310,7 +332,7 @@
     const stop = shopTrip || !!brawl;
     s.pending = { act, sick, slot: s.slot, day: s.day, bored, brawl: brawl ? brawl.foe : null, claim };
     const event = shopTrip ? rollEvent(s, rng) : null;
-    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, claim, love, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
+    const res = { ok: true, act, before, mid, grown, notes, sick, bored, nightmare, brawl, perks, claim, love, recolor, events: [], event, openShop: act === 'shop', shopTrip, place: place && { id: place.id, name: place.name, shop: place.shop || null } };
     if (stop && opts.defer) { res.pending = true; res.after = snapshot(s); return res; }
     if (brawl) res.brawlResult = resolveBrawl(s, rng() < b.BRAWL.autoWinRate);
     const fin = finishAction(s, rng, !shopTrip);
@@ -561,6 +583,11 @@
       this.carry = null; // 人間に運ばれている途中
       const humanLen = (r.course.find((c) => c.type === 'human') || {}).len || Infinity;
       this.carryDist = Math.min(humanLen, 1 + (r.humanCarryMax - 1) * (stats.cute / B().STAT_MAX));
+      // 人間エリアを全部運んでもらえる可愛さを越えた分は、運んでもらう時間が短くなる
+      const cuteFull = (B().STAT_MAX * (humanLen - 1)) / (r.humanCarryMax - 1);
+      this.carryDur = (r.carryDur || 1.4) / (1 + (r.carryFastPer || 0) * Math.max(0, stats.cute - cuteFull));
+      // 体力MAXが高いほど、走る・登る・岩おしが少し速い（上限なし）
+      this.fit = 1 + (r.hpMaxSpeedPer || 0) * Math.max(0, stats.hpMax - (r.hpMaxSpeedFrom != null ? r.hpMaxSpeedFrom : 30));
       this.mods = Object.assign({ run: 1, dig: 1, climb: 1, push: 1, stamina: 1 }, stats.mods || {});
       this.staminaMax *= this.mods.stamina;
       this.stamina = this.staminaMax;
@@ -575,7 +602,7 @@
     get tired() { return this.stamina <= 0; }
     runSpeed(dash) {
       const r = this.r;
-      let v = (r.runBase + this.st.speed * r.runPerSpeed) * this.mods.run;
+      let v = (r.runBase + this.st.speed * r.runPerSpeed) * this.mods.run * this.fit;
       if (dash && !this.tired) v *= r.dashMult;
       if (this.tired) v *= r.tiredMult;
       if (this.segment && this.segment.cheer) v *= 1 + r.cheerMax * (this.st.bond / 100);
@@ -588,7 +615,7 @@
       if (this.seg >= this.segs.length) { this.done = true; this.mode = 'done'; return; }
       const sg = this.segment;
       if (sg.type === 'human') {
-        this.carry = { t: 0, dur: 1.4, from: this.z, dist: this.carryDist };
+        this.carry = { t: 0, dur: this.carryDur, from: this.z, dist: this.carryDist };
         this.msgs.push({ type: 'human', dist: this.carryDist });
       }
     }
@@ -670,7 +697,7 @@
           while (input._acc >= 1 && this.segment && this.segment.type === 'dig') { input._acc -= 1; this.dig(); }
         }
       } else if (sg.type === 'push') {
-        let v = (r.pushBase + this.st.power * r.pushPerPower) * this.mods.push;
+        let v = (r.pushBase + this.st.power * r.pushPerPower) * this.mods.push * this.fit;
         if (dashing) v *= r.dashMult;
         if (this.tired) v *= r.tiredMult;
         const move = Math.min(v * dt, sg.len - this.prog);
@@ -681,7 +708,7 @@
         this.lastSpeed = v;
         if (this.prog >= sg.len - 1e-6) this.next();
       } else if (sg.type === 'climb') {
-        let rate = (r.climbBase + this.st.speed * r.climbPerSpeed + this.st.power * r.climbPerPower) * this.mods.climb;
+        let rate = (r.climbBase + this.st.speed * r.climbPerSpeed + this.st.power * r.climbPerPower) * this.mods.climb * this.fit;
         if (dashing) rate *= r.dashMult;
         if (this.tired) rate *= r.tiredMult;
         this.prog += rate * dt;
