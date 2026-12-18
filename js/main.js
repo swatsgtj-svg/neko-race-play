@@ -287,6 +287,7 @@
   function modal(title, bodyHtml, buttons) {
     return new Promise((resolve) => {
       $('m-title').textContent = title;
+      $('m-body').onclick = null; // 前の画面のタッチ処理を残さない
       $('m-body').innerHTML = bodyHtml;
       const box = $('m-btns');
       box.innerHTML = '';
@@ -1123,21 +1124,50 @@
     else msg.textContent = r.why === 'net' ? 'つながりませんでした。少ししてからもう一度どうぞ' : '送れませんでした（' + r.why + '）';
   }
   function fmtDate(iso) { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()}`; }
+  // 記録の行をタッチすると、そのときのステータスを行の下に出す
+  const REC_STATS = [['hpMax', '体力MAX'], ['speed', '速さ'], ['power', '強さ'], ['cute', '可愛さ'], ['clean', '清潔感'], ['bond', 'なつき度']];
+  function recDetailHtml(o) {
+    const pat = NR.PATTERNS[o.pattern] ? NR.PATTERNS[o.pattern].name : '';
+    const head = `<div class="rec-head">${esc(o.name)}${pat ? `（${esc(pat)}）` : ''}${o.place ? `・レース${o.place}位` : ''}</div>`;
+    if (!o.stats) return `${head}<p class="small muted">この記録にはステータスが残っていません。</p>`;
+    return `${head}<div class="rec-stats">${REC_STATS.map(([k, l]) => `<span><i>${l}</i><b>${o.stats[k] == null ? '−' : Math.floor(o.stats[k])}</b></span>`).join('')}</div>`;
+  }
+  function toggleRecRow(tr, html) {
+    const next = tr.nextElementSibling;
+    tr.parentNode.querySelectorAll('tr.rec-detail').forEach((d) => d.remove());
+    tr.parentNode.querySelectorAll('tr.open').forEach((d) => d.classList.remove('open'));
+    if (next && next.classList.contains('rec-detail')) return; // 開いていたものを閉じただけ
+    const d = document.createElement('tr');
+    d.className = 'rec-detail';
+    d.innerHTML = `<td colspan="${tr.children.length}">${html}</td>`;
+    tr.after(d);
+    tr.classList.add('open');
+  }
   function recordsModal() {
     const list = S.readLocal();
     const top = S.topOf(list, 10);
+    let onlineList = [];
     const localHtml = list.length
-      ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>ねこ</th><th>日付</th></tr>${top.map((r, i) => `<tr><td>${i + 1}</td><td><b>${r.time.toFixed(2)}秒</b></td><td>${esc(r.name)}</td><td>${fmtDate(r.at)}</td></tr>`).join('')}</table><p class="small muted">これまでのレース ${list.length}回</p>`
+      ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>ねこ</th><th>日付</th></tr>${top.map((r, i) => `<tr class="tap" data-rec="l${i}"><td>${i + 1}</td><td><b>${r.time.toFixed(2)}秒</b></td><td>${esc(r.name)}</td><td>${fmtDate(r.at)}</td></tr>`).join('')}</table><p class="small muted">これまでのレース ${list.length}回</p>`
       : '<p class="small muted">まだ記録がありません。レースを走ると、ここに残ります。</p>';
     const online = S.onlineReady();
-    modal('きろく', `<h3 class="sec">この端末の記録</h3>${localHtml}${online ? '<h3 class="sec">みんなのランキング</h3><div id="online-rank"><p class="small muted">読みこみ中…</p></div>' : ''}<p class="small muted">レースのタイムが速い順にならびます</p>`, [{ label: 'とじる', primary: true }]);
+    modal('きろく', `<h3 class="sec">この端末の記録</h3>${localHtml}${online ? '<h3 class="sec">みんなのランキング</h3><div id="online-rank"><p class="small muted">読みこみ中…</p></div>' : ''}<p class="small muted">レースのタイムが速い順にならびます。行をタッチすると、そのときのステータスが見られます</p>`, [{ label: 'とじる', primary: true }]);
+    const body = $('m-body');
+    body.onclick = (e) => {
+      const tr = e.target.closest('tr.tap');
+      if (!tr || !body.contains(tr)) return;
+      const key = tr.dataset.rec, i = Number(key.slice(1));
+      if (key[0] === 'l' && top[i]) toggleRecRow(tr, recDetailHtml(top[i]));
+      else if (key[0] === 'o' && onlineList[i]) { const x = onlineList[i]; toggleRecRow(tr, recDetailHtml({ name: x.cat_name, pattern: x.pattern, place: x.place, stats: x.stats })); }
+    };
     if (online) {
       S.fetchTop(20).then((r) => {
         const box = $('online-rank');
         if (!box) return;
         if (!r.ok) { box.innerHTML = '<p class="small muted">ランキングを読みこめませんでした。</p>'; return; }
+        onlineList = r.list;
         box.innerHTML = r.list.length
-          ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>名前</th><th>ねこ</th></tr>${r.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${(x.time_ms / 1000).toFixed(2)}秒</b></td><td>${esc(x.player)}</td><td>${esc(x.cat_name)}</td></tr>`).join('')}</table>`
+          ? `<table class="ranking scores"><tr><th></th><th>タイム</th><th>名前</th><th>ねこ</th></tr>${r.list.map((x, i) => `<tr class="tap" data-rec="o${i}"><td>${i + 1}</td><td><b>${(x.time_ms / 1000).toFixed(2)}秒</b></td><td>${esc(x.player)}</td><td>${esc(x.cat_name)}</td></tr>`).join('')}</table>`
           : '<p class="small muted">まだだれも送っていません。一番乗りをめざそう！</p>';
       });
     }
@@ -1156,7 +1186,7 @@
     state.raceTries = (state.raceTries || 0) + 1;
     const rec = S.makeRecord({
       name: state.name, pattern: state.pattern, time: sim.t, place, of: rows.length, tryNo: state.raceTries,
-      stats: { hpMax: state.hpMax, speed: Math.round(state.speed), power: Math.round(state.power), cute: Math.round(G.cuteOf(state)), clean: Math.round(state.clean), bond: Math.round(state.bond) },
+      stats: { hpMax: Math.round(state.hpMax), speed: Math.round(state.speed), power: Math.round(state.power), cute: Math.round(G.cuteOf(state)), clean: Math.round(state.clean), bond: Math.round(state.bond) },
     });
     const loc = S.addLocal(rec);
     state.phase = 'done';

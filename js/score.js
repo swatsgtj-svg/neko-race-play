@@ -58,6 +58,15 @@
   }
 
   // ---------------------------------------------------------------- みんなのランキング（Supabase）
+  // レースのときのステータス。テーブルに列があれば一緒に送る・読む（docs/ranking-stats.sql）
+  const STAT_COLS = { hpMax: 'st_hp_max', speed: 'st_speed', power: 'st_power', cute: 'st_cute', clean: 'st_clean', bond: 'st_bond' };
+  let statsOnline = true; // 列がないとわかったら false にして、ステータスなしで続ける
+  function statsOfRow(x) {
+    if (!x || x[STAT_COLS.speed] == null) return null;
+    const st = {};
+    for (const k in STAT_COLS) st[k] = x[STAT_COLS[k]];
+    return st;
+  }
   const cfg = () => NR.CONFIG || {};
   function onlineReady() {
     const c = cfg();
@@ -76,9 +85,13 @@
   async function fetchTop(n = 20) {
     if (!onlineReady()) return { ok: false, why: 'off' };
     try {
-      const r = await fetch(`${base()}?select=player,cat_name,pattern,score,time_ms,place,created_at&order=time_ms.asc,created_at.asc&limit=${n}`, { headers: headers() });
+      const cols = 'player,cat_name,pattern,score,time_ms,place,created_at' + (statsOnline ? ',' + Object.values(STAT_COLS).join(',') : '');
+      const r = await fetch(`${base()}?select=${cols}&order=time_ms.asc,created_at.asc&limit=${n}`, { headers: headers() });
+      if (!r.ok && r.status === 400 && statsOnline) { statsOnline = false; return fetchTop(n); } // ステータスの列がまだない
       if (!r.ok) return { ok: false, why: 'http ' + r.status };
-      return { ok: true, list: await r.json() };
+      const list = await r.json();
+      list.forEach((x) => (x.stats = statsOfRow(x)));
+      return { ok: true, list };
     } catch (e) {
       return { ok: false, why: 'net' };
     }
@@ -88,14 +101,18 @@
     const p = cleanPlayer(player);
     if (!p) return { ok: false, why: 'name' };
     const row = { player: p, cat_name: rec.name.slice(0, 10) || 'ねこ', pattern: rec.pattern, score: rec.score, time_ms: Math.round(rec.time * 1000), place: rec.place, version: rec.v };
+    const withStats = statsOnline && rec.stats ? Object.assign({}, row) : null;
+    if (withStats) for (const k in STAT_COLS) withStats[STAT_COLS[k]] = Math.round(Number(rec.stats[k]) || 0);
+    const post = (body) => fetch(base(), { method: 'POST', headers: Object.assign(headers(), { Prefer: 'return=minimal' }), body: JSON.stringify(body) });
     try {
-      const r = await fetch(base(), { method: 'POST', headers: Object.assign(headers(), { Prefer: 'return=minimal' }), body: JSON.stringify(row) });
+      let r = await post(withStats || row);
+      if (!r.ok && r.status === 400 && withStats) { statsOnline = false; r = await post(row); } // ステータスの列がまだない
       return r.ok ? { ok: true } : { ok: false, why: 'http ' + r.status };
     } catch (e) {
       return { ok: false, why: 'net' };
     }
   }
 
-  NR.Score = { scoreOf, makeRecord, readLocal, addLocal, topOf, onlineReady, fetchTop, submit, cleanPlayer, PLACE_POINT };
+  NR.Score = { STAT_COLS, statsOfRow, scoreOf, makeRecord, readLocal, addLocal, topOf, onlineReady, fetchTop, submit, cleanPlayer, PLACE_POINT };
   if (typeof module !== 'undefined') module.exports = NR;
 })();
