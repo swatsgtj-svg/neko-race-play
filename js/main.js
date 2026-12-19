@@ -1511,6 +1511,7 @@
       cat.animate(t, dt, pose, poseOpts);
       if (foe) foe.animate(t + 1.3, dt, 'fight', {});
       world.updateWalk(t, dt, pose === 'walk');
+      world.tickHome(t, dt);
       if (pose === 'walk') world.props.steps.children.forEach((d) => { d.position.z -= dt * 1.45; if (d.position.z < -2.6) d.position.z += 5.2; });
       if (pose === 'fight') world.props.bag.rotation.x = Math.sin(t * 9) * 0.15;
       const lookY = pose === 'sleep' || pose === 'sick' ? 0.35 : pose === 'climb' ? 1.0 : 0.6;

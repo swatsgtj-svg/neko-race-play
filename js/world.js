@@ -213,6 +213,152 @@
 
     const props = { bowl, broom, bag, steps, owner, tower };
 
+    // ------------------------------------------------------------- クリスマスの飾り（日本時間で12月1日〜25日だけ）
+    // 26日になったら自動で元の部屋にもどる（遊んでいる途中でも1分ごとに日付を見直す）
+    let xmas = null, xmasCheckAt = -1;
+    function buildXmas() {
+      const g = new THREE.Group();
+      const lights = []; // チカチカさせる電球
+      const bulb = (r, color) => {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.6, roughness: 0.4 }));
+        m.userData.ph = Math.random() * Math.PI * 2;
+        lights.push(m);
+        return m;
+      };
+      const BULB = [0xef4444, 0xfacc15, 0x60a5fa, 0x4ade80, 0xf472b6];
+      // ツリー（部屋の奥の右。キャットタワーの反対側）
+      const tree = new THREE.Group();
+      tree.position.set(1.75, 0, -1.65);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.28, 10), std(0x7a4b25));
+      trunk.position.y = 0.2;
+      tree.add(trunk);
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.16, 0.18, 16), std(0xb91c1c, 0.6));
+      pot.position.y = 0.09;
+      pot.castShadow = true;
+      tree.add(pot);
+      const leafM = std(0x2f7d4a, 0.8);
+      [[0.62, 0.55, 0.42], [0.5, 0.5, 0.78], [0.36, 0.45, 1.1]].forEach(([r, h, y]) => {
+        const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 18), leafM);
+        c.position.y = y;
+        c.castShadow = true;
+        tree.add(c);
+      });
+      // オーナメントと電球を、ツリーのまわりにらせん状に
+      for (let i = 0; i < 26; i++) {
+        const k = i / 26;
+        const y = 0.28 + k * 1.0;
+        const rr = 0.58 * (1 - k * 0.78) + 0.02;
+        const a = i * 2.4;
+        const b = bulb(i % 3 ? 0.032 : 0.05, BULB[i % BULB.length]);
+        b.position.set(Math.cos(a) * rr, y, Math.sin(a) * rr);
+        tree.add(b);
+      }
+      // てっぺんの星
+      const starShape = new THREE.Shape();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 ? 0.06 : 0.14, a = (i / 10) * Math.PI * 2 + Math.PI / 2;
+        if (i) starShape.lineTo(Math.cos(a) * r, Math.sin(a) * r); else starShape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      const star = new THREE.Mesh(new THREE.ExtrudeGeometry(starShape, { depth: 0.04, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 0.7, roughness: 0.3, metalness: 0.3 }));
+      star.position.set(0, 1.42, -0.02);
+      tree.add(star);
+      g.add(tree);
+      // プレゼントの箱
+      [[1.35, -1.25, 0.22, 0xdc2626, 0xfde047], [1.62, -1.12, 0.16, 0x16a34a, 0xffffff], [2.05, -1.3, 0.2, 0x2563eb, 0xfca5a5], [1.95, -1.95, 0.18, 0xf9a8d4, 0x16a34a]].forEach(([x, z, sz, c1, c2], i) => {
+        const box = new THREE.Group();
+        const b = new THREE.Mesh(new THREE.BoxGeometry(sz, sz * 0.85, sz), std(c1, 0.6));
+        b.position.y = sz * 0.425;
+        b.castShadow = true;
+        box.add(b);
+        const rib1 = new THREE.Mesh(new THREE.BoxGeometry(sz * 1.02, sz * 0.87, sz * 0.18), std(c2, 0.5));
+        rib1.position.y = sz * 0.425;
+        const rib2 = rib1.clone();
+        rib2.rotation.y = Math.PI / 2;
+        box.add(rib1, rib2);
+        const bow = new THREE.Mesh(new THREE.TorusGeometry(sz * 0.16, sz * 0.05, 6, 14), std(c2, 0.5));
+        bow.position.y = sz * 0.9;
+        box.add(bow);
+        box.position.set(x, 0, z);
+        box.rotation.y = i * 0.7;
+        g.add(box);
+      });
+      // 雪だるま（左手前）
+      const snowman = new THREE.Group();
+      snowman.position.set(-1.95, 0, 0.95);
+      snowman.rotation.y = 0.9;
+      const snowM = std(0xffffff, 0.9);
+      [[0.24, 0.22], [0.17, 0.56], [0.12, 0.82]].forEach(([r, y]) => {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), snowM);
+        m.position.y = y;
+        m.castShadow = true;
+        snowman.add(m);
+      });
+      const coal = std(0x222222, 0.6);
+      [-0.04, 0.04].forEach((x) => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), coal); e.position.set(x, 0.86, 0.11); snowman.add(e); });
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.1, 8), std(0xf97316, 0.6));
+      nose.rotation.x = Math.PI / 2;
+      nose.position.set(0, 0.82, 0.15);
+      snowman.add(nose);
+      const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.035, 8, 18), std(0xdc2626, 0.7));
+      scarf.rotation.x = Math.PI / 2;
+      scarf.position.y = 0.7;
+      snowman.add(scarf);
+      const hat = new THREE.Group();
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.02, 16), std(0xdc2626, 0.7));
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.2, 16), std(0xdc2626, 0.7));
+      cone.position.y = 0.11;
+      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), snowM);
+      pom.position.y = 0.22;
+      hat.add(brim, cone, pom);
+      hat.position.y = 0.93;
+      snowman.add(hat);
+      g.add(snowman);
+      // じゅうたんのまわりの電飾
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * Math.PI * 2;
+        const b = bulb(0.03, BULB[i % BULB.length]);
+        b.position.set(Math.cos(a) * 1.9, 0.035, Math.sin(a) * 1.9);
+        g.add(b);
+      }
+      // 部屋にふる雪
+      const flakes = [];
+      const flakeGeo = new THREE.SphereGeometry(0.018, 6, 4);
+      const flakeM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
+      for (let i = 0; i < 70; i++) {
+        const f = new THREE.Mesh(flakeGeo, flakeM);
+        const a = Math.random() * Math.PI * 2, r = 0.6 + Math.random() * 3.2;
+        f.position.set(Math.cos(a) * r, Math.random() * 3.2, Math.sin(a) * r);
+        f.userData.v = 0.18 + Math.random() * 0.22;
+        f.userData.ph = Math.random() * 6;
+        flakes.push(f);
+        g.add(f);
+      }
+      home.add(g);
+      return { g, lights, flakes, star };
+    }
+    function xmasOn(now = new Date()) {
+      if (typeof NR.XMAS === 'boolean') return NR.XMAS; // テスト用の上書き
+      const j = new Date(now.getTime() + 9 * 3600 * 1000); // 日本時間
+      return j.getUTCMonth() === 11 && j.getUTCDate() <= 25;
+    }
+    // 部屋の飾りを動かす（毎フレーム）
+    function tickHome(t, dt) {
+      if (xmasCheckAt < 0 || t - xmasCheckAt > 60) {
+        xmasCheckAt = t;
+        const on = xmasOn();
+        if (on && !xmas) xmas = buildXmas();
+        if (xmas) xmas.g.visible = on;
+      }
+      if (!xmas || !xmas.g.visible || !home.visible) return;
+      xmas.lights.forEach((m) => { m.material.emissiveIntensity = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 2.2 + m.userData.ph)); });
+      xmas.star.rotation.y = Math.sin(t * 0.8) * 0.5;
+      xmas.flakes.forEach((f) => {
+        f.position.y -= f.userData.v * dt;
+        f.position.x += Math.sin(t * 0.9 + f.userData.ph) * dt * 0.05;
+        if (f.position.y < 0) f.position.y += 3.2;
+      });
+    }
+
     // ------------------------------------------------------------- 散歩の行き先
     // 行き先ごとに小さな景色を作る（はじめて行ったときに作る）。猫は +z を向いて歩くので、景色を -z へ流す。
     const walkRoot = new THREE.Group();
@@ -886,6 +1032,7 @@
 
     return {
       scene, camera, renderer, home, props, showProps, setTime, setMode, updateHomeCamera,
+      tickHome, isXmas: () => xmasOn(), get xmasDeco() { return xmas; },
       setTap: (f) => (onTap = f), hits, pick, toScreen, showPlace, updateWalk, buildRace, clearRace, laneX, updateRaceCamera, snapRaceCamera,
       get race() { return race; },
       resetHomeLight() { dir.position.set(4, 7, 5); dir.target.position.set(0, 0, 0); },
