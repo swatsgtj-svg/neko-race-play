@@ -429,7 +429,7 @@
     titlePattern = state.basePattern || state.pattern;
     setLast(state.name, state.basePattern || state.pattern);
     if (state.phase === 'train') startTrain();
-    else raceIntro();
+    else resumeRace();
   };
 
   $('btn-code').onclick = () => {
@@ -455,7 +455,7 @@
       save();
       chime();
       if (state.phase === 'train') startTrain();
-      else raceIntro();
+      else resumeRace();
     };
     box.append(cancel, go);
     $('modal').hidden = false;
@@ -712,7 +712,7 @@
     if (!r.shopTrip) await showEvent(r.event);
     busy = false;
     save();
-    if (state.phase !== 'train') return raceIntro();
+    if (state.phase !== 'train') return goRace();
     renderTrain();
     if (state.day !== dayBefore) chime();
   }
@@ -946,17 +946,72 @@
     });
   }
 
+  // 服の付け替えの行（持ち物と、レース前の確認で使う）
+  function wearRowsHtml() {
+    return Object.keys(B.WEAR_SLOTS).map((slot) => {
+      const mine = B.ITEM_ORDER.filter((id) => B.ITEMS[id].kind === 'wear' && B.ITEMS[id].slot === slot && state.gear[id]);
+      const opts = mine.map((id) => `<button class="chip ${state.wear[slot] === id ? 'on' : ''}" data-wear="${id}">${B.ITEMS[id].name}</button>`).join('');
+      return `<div class="wear-row"><span class="slot">${B.WEAR_SLOTS[slot]}</span>${opts || '<span class="muted small">まだない</span>'}${state.wear[slot] ? `<button class="chip off" data-off="${slot}">はずす</button>` : ''}</div>`;
+    }).join('');
+  }
+
+  // レースの前に「このアイテムでいい？」と聞く。その場で服を付け替えられる（1回のレースにつき1度だけ）
+  function itemCheckModal() {
+    return new Promise((resolve) => {
+      if (screen !== 'train') show('train');
+      pose = 'stand';
+      poseOpts = { bipedal: false };
+      const draw = () => {
+        const tools = B.ITEM_ORDER.filter((k) => state.gear[k] && B.ITEMS[k].kind === 'gear');
+        const worn = Object.keys(B.WEAR_SLOTS).map((slot) => state.wear[slot] && B.ITEMS[state.wear[slot]] ? B.ITEMS[state.wear[slot]].name : null).filter(Boolean);
+        $('m-body').innerHTML = `<p>いよいよレース！ <b>${esc(state.name)}</b>は今、${worn.length ? `<b>${worn.map(esc).join('・')}</b>を身につけています。` : '何も身につけていません。'}</p>`
+          + `<h4 class="shop-h">おしゃれ（タッチで付け替え）</h4>${wearRowsHtml()}`
+          + `<h4 class="shop-h">トレーニング道具</h4><p class="small">${tools.length ? tools.map((g) => esc(B.ITEMS[g].name)).join('、') : 'なし'}</p>`
+          + '<p class="small muted">道具は持っているだけでレースに効きます。</p>';
+      };
+      $('m-title').textContent = 'このアイテムでいい？';
+      draw();
+      $('m-body').onclick = (e) => {
+        const w = e.target.closest('[data-wear]');
+        const off = e.target.closest('[data-off]');
+        if (!w && !off) return;
+        if (w) G.equip(state, w.dataset.wear); else G.unequip(state, off.dataset.off);
+        cat.setGear(state.gear, state.wear);
+        meow(true); save(); draw();
+      };
+      const box = $('m-btns');
+      box.innerHTML = '';
+      const go = document.createElement('button');
+      go.className = 'btn primary';
+      go.textContent = 'これでレースへ！';
+      go.onclick = () => { $('m-body').onclick = null; $('modal').hidden = true; state.itemsChecked = true; save(); resolve(); };
+      box.appendChild(go);
+      $('modal').hidden = false;
+      setTimeout(() => go.focus({ preventScroll: true }), 50);
+    });
+  }
+  // 途中から再開したとき：まだアイテムの確認をしていなければ、お部屋で確認してからレースへ
+  function resumeRace() {
+    if (state.itemsChecked) return raceIntro();
+    show('train');
+    world.setMode('home');
+    world.resetHomeLight();
+    setCat(state.pattern, state.dye);
+    goRace();
+  }
+  // レースへ進む（まだならアイテムの確認をはさむ）
+  async function goRace() {
+    if (!state.itemsChecked) await itemCheckModal();
+    raceIntro();
+  }
+
   // アイテム（持ち物）
   $('btn-bag').onclick = () => {
     if (busy || !state) return;
     const draw = () => {
       const uses = ['drink', 'protein', 'karikari'];
       const tools = Object.keys(state.gear).filter((k) => state.gear[k] && B.ITEMS[k].kind === 'gear');
-      const wearRows = Object.keys(B.WEAR_SLOTS).map((slot) => {
-        const mine = B.ITEM_ORDER.filter((id) => B.ITEMS[id].kind === 'wear' && B.ITEMS[id].slot === slot && state.gear[id]);
-        const opts = mine.map((id) => `<button class="chip ${state.wear[slot] === id ? 'on' : ''}" data-wear="${id}">${B.ITEMS[id].name}</button>`).join('');
-        return `<div class="wear-row"><span class="slot">${B.WEAR_SLOTS[slot]}</span>${opts || '<span class="muted small">まだない</span>'}${state.wear[slot] ? `<button class="chip off" data-off="${slot}">はずす</button>` : ''}</div>`;
-      }).join('');
+      const wearRows = wearRowsHtml();
       $('m-body').innerHTML = `<h4 class="shop-h">おしゃれ</h4>${wearRows}<h4 class="shop-h">消耗品</h4><div class="items">${uses.map((id) => {
         const it = B.ITEMS[id];
         const n = state.bag[id] || 0;
