@@ -129,8 +129,9 @@
       mukimuki: { name: 'ムキムキZ', price: 450, desc: '強さがものすごく上がる…らしい。変な汗が出る', eff: { power: 7.5, clean: -3 }, limit: 3 },
       hayaashi: { name: 'ハヤアシX', price: 450, desc: '足がものすごく速くなる…らしい。変な汗が出る', eff: { speed: 7.5, clean: -3 }, limit: 3 },
       tafu: { name: 'タフネスDX', price: 400, desc: 'ものすごくタフになる…らしい。変な汗が出る', eff: { hpMax: 7.5, clean: -3 }, limit: 3 },
+      seikei: { name: '整形薬キュートZ', price: 450, desc: '顔立ちがものすごく可愛くなる…らしい。変な汗が出る', eff: { cute: 7.5, clean: -3 }, limit: 3 }, // 12/20 ユーザー指示「可愛さが同じように大きく上がる整形薬」
     },
-    PHARMACY_ORDER: ['mukimuki', 'hayaashi', 'tafu'],
+    PHARMACY_ORDER: ['mukimuki', 'hayaashi', 'tafu', 'seikei'],
 
     // なでる場所ごとの反応。like: 好きな場所（その時間帯に1回だけ、なつき度が少し上がる）
     PET: { bondLike: 1 },
